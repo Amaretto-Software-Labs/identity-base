@@ -11,7 +11,7 @@ namespace Identity.Base.OpenIddict.Handlers;
 
 internal sealed class GlobalPermissionScopeFilter(
     IOpenIddictScopeManager scopeManager,
-    IOpenIddictApplicationManager applications,
+    IOpenIddictApplicationStore<OpenIddictApplication> applications,
     ILogger<GlobalPermissionScopeFilter>? logger = null,
     IGlobalUserScopePolicy? userPolicy = null,
     IServicePrincipalAdminScopeGrant? servicePrincipalPolicy = null)
@@ -79,9 +79,11 @@ internal sealed class GlobalPermissionScopeFilter(
 
         try
         {
+            // Another issuer instance may have updated the shared store since this client was cached.
             var client = await applications.FindByClientIdAsync(clientId, context.CancellationToken);
-            return client is not null && await applications.HasPermissionAsync(client,
-                OpenIddictConstants.Permissions.Prefixes.Scope + Admin, context.CancellationToken);
+            if (client?.ClientId != clientId) return false;
+            var permissions = await applications.GetPermissionsAsync(client, context.CancellationToken);
+            return permissions.Contains(OpenIddictConstants.Permissions.Prefixes.Scope + Admin, StringComparer.Ordinal);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Base.OpenIddict;
 using Identity.Base.OpenIddict.Handlers;
 using Identity.Base.Roles.Configuration;
 using Identity.Base.Roles.Options;
@@ -120,7 +121,7 @@ public class GlobalPermissionScopeTests(IdentityApiFactory factory) : IClassFixt
     {
         var services = new ServiceCollection();
         services.AddSingleton(store.ServiceProvider.GetRequiredService<IOpenIddictScopeManager>());
-        services.AddSingleton(store.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>());
+        services.AddSingleton(store.ServiceProvider.GetRequiredService<IOpenIddictApplicationStore<OpenIddictApplication>>());
         GlobalPermissionScopeFilter.Register(services);
         if (roles is not null)
         {

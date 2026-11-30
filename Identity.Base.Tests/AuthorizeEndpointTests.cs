@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Net.Http.Headers;
 using Shouldly;
 using Identity.Base.Identity;
+using Identity.Base.Data;
+using Microsoft.EntityFrameworkCore.Storage;
 using Identity.Base.Organizations.Abstractions;
 using Identity.Base.Organizations.Authorization;
 using Identity.Base.Organizations.Data;
@@ -217,7 +219,10 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
     [InlineData(false)]
     public async Task Refresh_RechecksUserAndClientAdminGrants(bool revokeClientPermission)
     {
-        using var factory = CreateIsolatedHost();
+        var database = $"InMemory:ClientScope-{Guid.NewGuid():N}";
+        var sharedStore = new InMemoryDatabaseRoot();
+        using var factory = CreateIsolatedHost(database, sharedStore);
+        using var otherIssuer = CreateIsolatedHost(database, sharedStore);
         const string email = "refresh-resources@example.com";
         const string password = "StrongPass!2345";
         await SeedUserAsync(email, password, confirmEmail: true, factory);
@@ -233,7 +238,7 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
             .ShouldContain("identity.admin");
 
         if (revokeClientPermission)
-            await RemoveClientAdminScopeAsync(factory);
+            await RemoveClientAdminScopeAsync(otherIssuer);
         else
             await AssignRoleAsync(email, "StandardUser", factory);
         using var client = factory.CreateClient();
@@ -386,11 +391,17 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         logoutResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
 
-    private WebApplicationFactory<Program> CreateIsolatedHost()
+    private WebApplicationFactory<Program> CreateIsolatedHost(string? database = null, InMemoryDatabaseRoot? sharedStore = null)
     {
-        var database = $"InMemory:ClientScope-{Guid.NewGuid():N}";
-        return _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
-            config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Primary"] = database })));
+        database ??= $"InMemory:ClientScope-{Guid.NewGuid():N}";
+        return _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Primary"] = database }));
+            if (sharedStore is not null)
+                builder.ConfigureServices(services => services.ConfigureDbContext<AppDbContext>(options =>
+                    options.UseInMemoryDatabase(database, sharedStore)));
+        });
     }
 
     private static async Task RemoveClientAdminScopeAsync(WebApplicationFactory<Program> factory)
