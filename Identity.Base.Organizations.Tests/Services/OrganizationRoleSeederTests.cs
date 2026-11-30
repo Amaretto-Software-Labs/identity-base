@@ -18,6 +18,26 @@ namespace Identity.Base.Organizations.Tests.Services;
 public class OrganizationRoleSeederTests
 {
     [Fact]
+    public async Task SeedAsync_RejectsReservedPermissionBeforeWritingOrganizationRoles()
+    {
+        await using var db = new OrganizationDbContext(new DbContextOptionsBuilder<OrganizationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var options = new OrganizationRoleOptions();
+        options.DefaultRoles[0].Permissions.Add("Identity.Admin");
+        options.AssignablePermissions.Add("identity.admin");
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var seeder = new OrganizationRoleSeeder(db, Microsoft.Extensions.Options.Options.Create(options),
+            new IdentityBaseSeedCallbacks(), services);
+
+        var exception = await Should.ThrowAsync<InvalidOperationException>(() => seeder.SeedAsync());
+
+        exception.Message.ShouldContain("identity.admin");
+        (await db.OrganizationRoles.CountAsync()).ShouldBe(0);
+        (await db.OrganizationRolePermissions.CountAsync()).ShouldBe(0);
+        db.ChangeTracker.HasChanges().ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SeedAsync_CreatesDefaultRolesWithUserScopedPermissions()
     {
         await using var organizationContext = new OrganizationDbContext(new DbContextOptionsBuilder<OrganizationDbContext>()

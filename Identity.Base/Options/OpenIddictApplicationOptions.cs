@@ -23,6 +23,9 @@ public sealed class OpenIddictApplicationOptions
     [Required]
     public string ClientType { get; init; } = OpenIddictConstants.ClientTypes.Public;
 
+    [RegularExpression("explicit|implicit|external|systematic")]
+    public string ConsentType { get; init; } = OpenIddictConstants.ConsentTypes.Explicit;
+
     public IList<string> RedirectUris { get; init; } = new List<string>();
 
     public IList<string> PostLogoutRedirectUris { get; init; } = new List<string>();

@@ -1,7 +1,6 @@
-using System;
-using System.Collections.Generic;
 using System.Security.Claims;
 using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Identity.Base.OpenIddict;
 
@@ -9,24 +8,23 @@ internal static class OpenIddictClaimDestinations
 {
     internal static IEnumerable<string> GetDestinations(Claim claim)
     {
-        switch (claim.Type)
+        if (claim.Type is "AspNet.Identity.SecurityStamp" or ClaimTypes.Name)
         {
-            case OpenIddictConstants.Claims.Subject:
-            case OpenIddictConstants.Claims.Email:
-            case OpenIddictConstants.Claims.Name:
-                yield return OpenIddictConstants.Destinations.AccessToken;
-                yield return OpenIddictConstants.Destinations.IdentityToken;
-                yield break;
-            default:
-                if (claim.Type.StartsWith("metadata:", StringComparison.OrdinalIgnoreCase))
-                {
-                    yield return OpenIddictConstants.Destinations.AccessToken;
-                    yield break;
-                }
+            yield break;
+        }
 
-                yield return OpenIddictConstants.Destinations.AccessToken;
-                yield break;
+        var email = claim.Type is Claims.Email or Claims.EmailVerified or ClaimTypes.Email;
+        var profile = claim.Type is Claims.Name || claim.Type.StartsWith("metadata:", StringComparison.OrdinalIgnoreCase);
+        if ((email && claim.Subject?.HasScope(Scopes.Email) != true)
+            || (profile && claim.Subject?.HasScope(Scopes.Profile) != true))
+        {
+            yield break;
+        }
+
+        yield return Destinations.AccessToken;
+        if (claim.Type is Claims.Subject or Claims.Email or Claims.EmailVerified or Claims.Name)
+        {
+            yield return Destinations.IdentityToken;
         }
     }
 }
-

@@ -87,6 +87,7 @@ internal static class SampleInvitationEndpoints
         Guid organizationId,
         CreateInvitationRequest request,
         ClaimsPrincipal principal,
+        OrganizationRoleDelegation delegation,
         IOrganizationScopeResolver scopeResolver,
         OrganizationInvitationService invitationService,
         UserManager<ApplicationUser> userManager,
@@ -113,6 +114,11 @@ internal static class SampleInvitationEndpoints
         }
 
         var actorUserId = SampleEndpointHelpers.TryGetUserId(principal, out var userId) ? userId : (Guid?)null;
+
+        if (!await delegation.CanAssignAsync(organizationId, actorUserId, request.RoleIds, cancellationToken))
+        {
+            return Results.Forbid();
+        }
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var existingUser = await userManager.FindByEmailAsync(normalizedEmail).ConfigureAwait(false);
@@ -144,22 +150,7 @@ internal static class SampleInvitationEndpoints
             existingUser ??= await userManager.FindByEmailAsync(invitation.Email).ConfigureAwait(false);
             var (registerUrl, claimUrl) = SampleEndpointHelpers.ResolveInvitationLinks(options, invitation.Code, existingUser is not null);
 
-            if (existingUser is not null)
-            {
-                invitationLogger.LogInformation(
-                    "Invitation {InvitationCode} for {Email} (existing user) created. Claim URL: {ClaimUrl}",
-                    invitation.Code,
-                    invitation.Email,
-                    claimUrl);
-            }
-            else
-            {
-                invitationLogger.LogInformation(
-                    "Invitation {InvitationCode} for {Email} (new user) created. Registration URL: {RegisterUrl}",
-                    invitation.Code,
-                    invitation.Email,
-                    registerUrl);
-            }
+            invitationLogger.LogInformation("Created invitation for organization {OrganizationId}", organizationId);
 
             var response = new InvitationResponse
             {

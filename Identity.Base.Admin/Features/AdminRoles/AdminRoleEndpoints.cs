@@ -1,5 +1,9 @@
+using Microsoft.Extensions.DependencyInjection;
+using System.Security.Claims;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
@@ -11,6 +15,7 @@ using Identity.Base.Logging;
 using Identity.Base.Admin.Diagnostics;
 using Identity.Base.Admin.Options;
 using Identity.Base.Extensions;
+using Identity.Base.Roles;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Entities;
 using Microsoft.AspNetCore.Builder;
@@ -30,6 +35,8 @@ internal static class AdminRoleEndpoints
         var group = endpoints
             .MapGroup("/admin/roles")
             .WithTags("Admin.Roles");
+        group.AddEndpointFilter((context, next) => context.HttpContext.RequestServices
+            .GetRequiredService<AdminMutationAudit>().InvokeAsync(context, next));
 
         group.MapGet("", ListRolesAsync)
             .WithName("AdminListRoles")
@@ -191,6 +198,8 @@ internal static class AdminRoleEndpoints
     private static async Task<IResult> CreateRoleAsync(
         AdminRoleCreateRequest request,
         IRoleDbContext roleDbContext,
+        ClaimsPrincipal caller,
+        GlobalRoleDelegation delegation,
         IAuditLogger auditLogger,
         CancellationToken cancellationToken)
     {
@@ -218,6 +227,11 @@ internal static class AdminRoleEndpoints
         if (validationErrors.Count > 0)
         {
             return Results.ValidationProblem(validationErrors);
+        }
+
+        if (!await delegation.CanManageDefinitionAsync(caller, null, normalizedRoleName, normalizedPermissions, cancellationToken))
+        {
+            return Results.Forbid();
         }
 
         var role = new Role
@@ -256,6 +270,8 @@ internal static class AdminRoleEndpoints
         Guid id,
         AdminRoleUpdateRequest request,
         IRoleDbContext roleDbContext,
+        ClaimsPrincipal caller,
+        GlobalRoleDelegation delegation,
         IAuditLogger auditLogger,
         CancellationToken cancellationToken)
     {
@@ -311,6 +327,23 @@ internal static class AdminRoleEndpoints
             return Results.ValidationProblem(validationErrors);
         }
 
+        var existingPermissions = role.RolePermissions.Select(grant => grant.Permission.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var changingRoleIdentity = (!string.IsNullOrWhiteSpace(normalizedRoleName)
+                && !string.Equals(role.Name, normalizedRoleName, StringComparison.OrdinalIgnoreCase))
+            || (request.IsSystemRole.HasValue && request.IsSystemRole.Value != role.IsSystemRole);
+        if (changingRoleIdentity)
+        {
+            existingPermissions.UnionWith(normalizedPermissions);
+        }
+        else
+        {
+            existingPermissions.SymmetricExceptWith(normalizedPermissions);
+        }
+        if (!await delegation.CanManageDefinitionAsync(caller, role, normalizedRoleName, existingPermissions, cancellationToken))
+        {
+            return Results.Forbid();
+        }
+
         if (!string.IsNullOrWhiteSpace(normalizedRoleName) && !string.Equals(normalizedRoleName, role.Name, StringComparison.OrdinalIgnoreCase) && !role.IsSystemRole)
         {
             role.Name = normalizedRoleName;
@@ -350,7 +383,14 @@ internal static class AdminRoleEndpoints
             }
         }
 
-        await roleDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await roleDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("Role was modified by another process.", statusCode: StatusCodes.Status409Conflict);
+        }
 
         await auditLogger.LogAnonymousAsync(
             AuditEventTypes.AdminRoleUpdated,
@@ -369,10 +409,12 @@ internal static class AdminRoleEndpoints
     private static async Task<IResult> DeleteRoleAsync(
         Guid id,
         IRoleDbContext roleDbContext,
+        ClaimsPrincipal caller,
+        GlobalRoleDelegation delegation,
         IAuditLogger auditLogger,
         CancellationToken cancellationToken)
     {
-        var role = await roleDbContext.Roles
+        var role = await roleDbContext.Roles.Include(item => item.RolePermissions).ThenInclude(grant => grant.Permission)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken)
             .ConfigureAwait(false);
 
@@ -386,17 +428,23 @@ internal static class AdminRoleEndpoints
             return Results.Problem("System roles cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
         }
 
-        var userCount = await roleDbContext.UserRoles
-            .CountAsync(r => r.RoleId == role.Id, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (userCount > 0)
+        if (!await delegation.CanManageDefinitionAsync(caller, role, null,
+            role.RolePermissions.Select(grant => grant.Permission.Name), cancellationToken))
         {
-            return Results.Problem("Role is assigned to users and cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
+            return Results.Forbid();
         }
 
-        roleDbContext.Roles.Remove(role);
-        await roleDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (!roleDbContext.Database.IsRelational() && (roleDbContext is not IdentityRolesDbContext
+            || roleDbContext.Database.ProviderName != "Microsoft.EntityFrameworkCore.InMemory"))
+        {
+            return Results.Problem("This non-relational role store cannot guarantee atomic unused-role deletion.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (!await TryDeleteUnusedRoleAsync(roleDbContext, role, cancellationToken))
+        {
+            return Results.Problem("Role was modified or assigned and cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
+        }
 
         await auditLogger.LogAnonymousAsync(
             AuditEventTypes.AdminRoleDeleted,
@@ -404,6 +452,47 @@ internal static class AdminRoleEndpoints
             cancellationToken).ConfigureAwait(false);
 
         return Results.NoContent();
+    }
+
+    private static async Task<bool> TryDeleteUnusedRoleAsync(IRoleDbContext db, Role role, CancellationToken cancellationToken)
+    {
+        var unusedVersion = db.Roles.Where(candidate => candidate.Id == role.Id
+            && candidate.ConcurrencyStamp == role.ConcurrencyStamp && !candidate.IsSystemRole
+            && !db.UserRoles.Any(assignment => assignment.RoleId == candidate.Id)
+            && !db.ServicePrincipalRoles.Any(assignment => assignment.RoleId == candidate.Id));
+
+        if (db.Database.IsRelational())
+        {
+            try
+            {
+                return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                    var removed = await unusedVersion.ExecuteDeleteAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return removed == 1;
+                });
+            }
+            catch (DbException)
+            {
+                // A concurrent FK insert may abort the transaction instead of producing a zero row count.
+                if (await unusedVersion.AnyAsync(cancellationToken)) throw;
+                return false;
+            }
+        }
+
+        // The built-in in-memory context enforces the unused-role check at commit,
+        // under the same lock used by both assignment types.
+        db.Roles.Remove(role);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
     }
 
     private static void ValidateRoleName(string? name, Dictionary<string, string[]> errors)

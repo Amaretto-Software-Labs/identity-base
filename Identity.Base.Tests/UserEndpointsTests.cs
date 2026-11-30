@@ -30,6 +30,19 @@ public class UserEndpointsTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
+    public async Task AccountApi_RequiresIdentityApiScopeForBearerTokens()
+    {
+        const string email = "account-scope@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password, confirmEmail: true);
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid profile");
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.GetAsync("/users/me");
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
     public async Task ChangePassword_UpdatesCredentials()
     {
         const string email = "change-password-success@example.com";

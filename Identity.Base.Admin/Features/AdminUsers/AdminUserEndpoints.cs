@@ -1,8 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +24,7 @@ using Identity.Base.Options;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Services;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Identity;
@@ -44,6 +47,8 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         var group = endpoints
             .MapGroup("/admin/users")
             .WithTags("Admin.Users");
+        group.AddEndpointFilter((context, next) => context.HttpContext.RequestServices
+            .GetRequiredService<AdminMutationAudit>().InvokeAsync(context, next));
 
         group.MapGet("", ListUsersAsync)
             .WithName("AdminListUsers")
@@ -446,6 +451,8 @@ namespace Identity.Base.Admin.Features.AdminUsers;
     private static async Task<IResult> CreateUserAsync(
         AdminUserCreateRequest request,
         UserManager<ApplicationUser> userManager,
+        ClaimsPrincipal principal,
+        GlobalRoleDelegation delegation,
         IRoleAssignmentService roleAssignmentService,
         IAccountEmailService accountEmailService,
         IOptions<RegistrationOptions> registrationOptions,
@@ -485,6 +492,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         var user = new ApplicationUser
         {
+            Id = Guid.NewGuid(),
             Email = normalizedEmail,
             UserName = normalizedEmail,
             EmailConfirmed = request.EmailConfirmed,
@@ -507,33 +515,43 @@ namespace Identity.Base.Admin.Features.AdminUsers;
                 ["AdminCreated"] = true
             });
 
+        IdentityResult? createResult = null;
+        async Task<bool> CreateAccountAsync(CancellationToken token, IReadOnlyCollection<Guid>? roleIds = null)
+        {
+            if (roleIds is not null && !await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", roleIds, token))
+            {
+                return false;
+            }
+            await lifecycleDispatcher.EnsureCanRegisterAsync(lifecycleContext, token);
+            // A host hook can change role definitions or revoke the caller's authority.
+            if (roleIds is not null && !await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", roleIds, token))
+            {
+                return false;
+            }
+            createResult = string.IsNullOrWhiteSpace(request.Password)
+                ? await userManager.CreateAsync(user)
+                : await userManager.CreateAsync(user, request.Password);
+            return createResult.Succeeded;
+        }
+
         try
         {
-            await lifecycleDispatcher.EnsureCanRegisterAsync(lifecycleContext, cancellationToken);
+            var created = normalizedRoles.Count == 0
+                ? await CreateAccountAsync(cancellationToken)
+                : await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles,
+                    (roleIds, token) => CreateAccountAsync(token, roleIds), cancellationToken);
+            if (!created)
+            {
+                return createResult is { Succeeded: false } ? Results.ValidationProblem(createResult.ToDictionary()) : Results.Forbid();
+            }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("A requested role changed before assignment.", statusCode: StatusCodes.Status409Conflict);
         }
         catch (LifecycleHookRejectedException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
-        }
-
-        IdentityResult createResult;
-        if (!string.IsNullOrWhiteSpace(request.Password))
-        {
-            createResult = await userManager.CreateAsync(user, request.Password);
-        }
-        else
-        {
-            createResult = await userManager.CreateAsync(user);
-        }
-
-        if (!createResult.Succeeded)
-        {
-            return Results.ValidationProblem(createResult.ToDictionary());
-        }
-
-        if (normalizedRoles.Count > 0)
-        {
-            await roleAssignmentService.AssignRolesAsync(user.Id, normalizedRoles, cancellationToken).ConfigureAwait(false);
         }
 
         if (request.SendConfirmationEmail && !user.EmailConfirmed)
@@ -570,6 +588,8 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
     private static async Task<IResult> UpdateUserAsync(
         Guid id,
+        ClaimsPrincipal principal,
+        IAuthorizationService authorization,
         AdminUserUpdateRequest request,
         UserManager<ApplicationUser> userManager,
         IRoleAssignmentService roleAssignmentService,
@@ -578,6 +598,12 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         IUserLifecycleHookDispatcher lifecycleDispatcher,
         CancellationToken cancellationToken)
     {
+        if ((request.LockoutEnabled.HasValue || request.LockoutEnd.HasValue)
+            && !(await authorization.AuthorizeAsync(principal, null, new PermissionRequirement("users.lock"))).Succeeded)
+        {
+            return Results.Forbid();
+        }
+
         var user = await userManager.FindByIdAsync(id.ToString());
         if (user is null)
         {
@@ -587,6 +613,15 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         if (!string.Equals(user.ConcurrencyStamp, request.ConcurrencyStamp, StringComparison.Ordinal))
         {
             return Results.Problem("User was modified by another process.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var phoneChanges = request.PhoneNumberChanged && (request.PhoneNumber != user.PhoneNumber
+            || (request.PhoneNumberConfirmed.HasValue && request.PhoneNumberConfirmed != user.PhoneNumberConfirmed));
+        var changesVerifiedPhone = phoneChanges && (user.PhoneNumberConfirmed || request.PhoneNumberConfirmed == true);
+        if ((request.TwoFactorEnabled.HasValue || changesVerifiedPhone)
+            && !(await authorization.AuthorizeAsync(principal, null, new PermissionRequirement("users.reset-mfa"))).Succeeded)
+        {
+            return Results.Forbid();
         }
 
         var options = registrationOptions.Value;
@@ -663,7 +698,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             }
         }
 
-        if (request.PhoneNumberChanged)
+        if (phoneChanges)
         {
             var result = await userManager.SetPhoneNumberAsync(user, request.PhoneNumber);
             if (!result.Succeeded)
@@ -966,6 +1001,8 @@ namespace Identity.Base.Admin.Features.AdminUsers;
     private static async Task<IResult> UpdateUserRolesAsync(
         Guid id,
         AdminUserRolesUpdateRequest request,
+        ClaimsPrincipal principal,
+        GlobalRoleDelegation delegation,
         IRoleAssignmentService roleAssignmentService,
         UserManager<ApplicationUser> userManager,
         IAuditLogger auditLogger,
@@ -991,13 +1028,29 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         try
         {
-            await lifecycleDispatcher.EnsureCanUpdateRolesAsync(lifecycleContext, cancellationToken);
+            var applied = await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles, async (changedRoleIds, token) =>
+            {
+                if (!await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", changedRoleIds, token))
+                {
+                    return false;
+                }
+
+                await lifecycleDispatcher.EnsureCanUpdateRolesAsync(lifecycleContext, token);
+                return await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", changedRoleIds, token);
+            }, cancellationToken);
+            if (!applied)
+            {
+                return Results.Forbid();
+            }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("A requested role changed before assignment.", statusCode: StatusCodes.Status409Conflict);
         }
         catch (LifecycleHookRejectedException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
         }
-        await roleAssignmentService.AssignRolesAsync(user.Id, normalizedRoles, cancellationToken).ConfigureAwait(false);
 
         await auditLogger.LogAsync(
             AuditEventTypes.AdminUserRolesUpdated,

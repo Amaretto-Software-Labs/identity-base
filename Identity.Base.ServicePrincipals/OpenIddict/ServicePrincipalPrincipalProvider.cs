@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Base.Abstractions;
 using Identity.Base.OpenIddict;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Claims;
@@ -14,11 +15,26 @@ internal sealed class ServicePrincipalPrincipalProvider(
     ServicePrincipalDbContext dbContext,
     IRoleDbContext roleDbContext,
     IOptions<ServicePrincipalOptions> options)
-    : IClientCredentialsPrincipalProvider, IManagedClientCredentialsClientResolver
+    : IClientCredentialsPrincipalProvider, IManagedClientCredentialsClientResolver, IServicePrincipalAdminScopeGrant
 {
     public Task<bool> IsManagedAsync(string clientId, CancellationToken cancellationToken = default) =>
         dbContext.ServicePrincipals.AsNoTracking()
             .AnyAsync(item => item.ClientId == clientId && !item.IsDisabled, cancellationToken);
+
+    public async Task<bool> HasGrantAsync(string clientId, Guid subjectId, CancellationToken cancellationToken)
+    {
+        var registeredClient = await dbContext.ServicePrincipals
+            .Where(item => item.Id == subjectId && !item.IsDisabled)
+            .Select(item => item.ClientId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (registeredClient is null || !string.Equals(registeredClient, clientId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var permissions = await GetPermissionNames(subjectId).ToListAsync(cancellationToken);
+        return permissions.Contains(IdentityAdminScope.Name, StringComparer.OrdinalIgnoreCase);
+    }
 
     public async Task<ClaimsPrincipal?> CreatePrincipalAsync(
         string clientId,
@@ -36,13 +52,7 @@ internal sealed class ServicePrincipalPrincipalProvider(
             throw new InvalidOperationException("A disabled service principal passed client authentication.");
         }
 
-        var permissions = await roleDbContext.ServicePrincipalRoles
-            .Where(item => item.ServicePrincipalId == servicePrincipal.Id)
-            .Join(roleDbContext.RolePermissions, assignment => assignment.RoleId, item => item.RoleId,
-                (_, item) => item.PermissionId)
-            .Join(roleDbContext.Permissions, id => id, permission => permission.Id, (_, permission) => permission.Name)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        var permissions = await GetPermissionNames(servicePrincipal.Id).ToListAsync(cancellationToken);
 
         var identity = new ClaimsIdentity("ServicePrincipal", OpenIddictConstants.Claims.Name, OpenIddictConstants.Claims.Role);
         var principal = new ClaimsPrincipal(identity);
@@ -62,4 +72,12 @@ internal sealed class ServicePrincipalPrincipalProvider(
         principal.SetAccessTokenLifetime(options.Value.AccessTokenLifetime);
         return principal;
     }
+
+    private IQueryable<string> GetPermissionNames(Guid servicePrincipalId) =>
+        roleDbContext.ServicePrincipalRoles
+            .Where(assignment => assignment.ServicePrincipalId == servicePrincipalId)
+            .Join(roleDbContext.RolePermissions, assignment => assignment.RoleId, grant => grant.RoleId,
+                (_, grant) => grant.PermissionId)
+            .Join(roleDbContext.Permissions, id => id, permission => permission.Id, (_, permission) => permission.Name)
+            .Distinct();
 }

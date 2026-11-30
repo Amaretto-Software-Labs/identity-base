@@ -88,7 +88,7 @@ identityBuilder.ConfigureOrganizationModel(modelBuilder =>
 | `GET /invitations/{code}` | Return a public invitation preview without invitee email or role IDs. | Anonymous |
 | `POST /invitations/claim` | Accept an invitation for the authenticated matching user. | Authenticated |
 
-> Default organization roles (Owner/Manager/Member) currently receive only the user-scoped (`user.organizations.*`) permissions. Create a separate role with `admin.organizations.*` permissions if you need a platform-wide organization administrator.
+Organization roles can grant the six built-in organization permissions by default. To make a custom catalog permission available to organization role managers, add its exact name to `Organizations:RoleOptions:AssignablePermissions`. This setting governs new grants and effective permissions on existing roles. Grant platform administration through global user roles.
 
 ## Active organization context
 

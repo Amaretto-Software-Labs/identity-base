@@ -88,6 +88,9 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
         {
+            // Parallel integration scenarios share TestServer's single loopback address.
+            services.PostConfigure<global::Identity.Base.Features.Security.AccountRequestLimitOptions>(limits =>
+                limits.RequestsPerAddressPerMinute = 5000);
             services.RemoveAll(typeof(ITemplatedEmailSender));
             services.AddSingleton<FakeEmailSender>(_ => EmailSender);
             services.AddSingleton<ITemplatedEmailSender>(provider => provider.GetRequiredService<FakeEmailSender>());
@@ -188,6 +191,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                 options.Applications.Add(new OpenIddictApplicationOptions
                 {
                     ClientId = "spa-client",
+                    ConsentType = OpenIddictConstants.ConsentTypes.Implicit,
                     ClientType = OpenIddictConstants.ClientTypes.Public,
                     RedirectUris = { "https://localhost:3000/auth/callback" },
                     PostLogoutRedirectUris = { "https://localhost:3000" },
@@ -289,6 +293,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
             services.PostConfigure<PermissionCatalogOptions>(options =>
             {
                 options.Definitions.Clear();
+                options.Definitions.Add(new PermissionDefinition { Name = "identity.admin", Description = "Request the Identity administration scope" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.read", Description = "View user directory" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.create", Description = "Create users" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.update", Description = "Update user profiles" });
@@ -337,6 +342,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                     Description = "Full admin",
                     Permissions = new List<string>
                     {
+                        "identity.admin",
                         "users.read",
                         "users.create",
                         "users.update",
@@ -363,6 +369,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                     Description = "Support staff",
                     Permissions = new List<string>
                     {
+                        "identity.admin",
                         "users.read",
                         "users.update",
                         "users.lock",

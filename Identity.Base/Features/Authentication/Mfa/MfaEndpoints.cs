@@ -1,3 +1,4 @@
+using Identity.Base.Features.Security;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -40,6 +41,7 @@ public static class MfaEndpoints
             .WithTags("Authentication");
 
         mfaGroup.MapPost("/challenge", ChallengeAsync)
+            .LimitAccountRequests()
             .WithName("SendMfaChallenge")
             .WithSummary("Sends an MFA challenge via the selected method (e.g., SMS).")
             .Produces(StatusCodes.Status202Accepted)

@@ -4,6 +4,7 @@ using Identity.Base.Organizations.Abstractions;
 using Identity.Base.Organizations.Authorization;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
+using Identity.Base.Organizations.Options;
 using Identity.Base.Organizations.Services;
 using Identity.Base.Roles;
 using Identity.Base.Roles.Abstractions;
@@ -37,6 +38,38 @@ public class OrganizationPermissionResolverTests
 
         permissions.OrderBy(x => x).ToArray()
             .ShouldBe(new[] { "users.read", permissionName }.OrderBy(x => x).ToArray());
+    }
+
+    [Fact]
+    public async Task StoredPlatformPermissionOnOrganizationRoleGrantsNoAuthority()
+    {
+        await using var organizations = CreateOrganizationDbContext();
+        await using var roles = CreateRoleDbContext();
+        var organizationId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        await SeedOrganizationGraphAsync(organizations, roles, organizationId, userId, "identity.admin");
+
+        var resolver = new OrganizationPermissionResolver(
+            organizations, new StubRoleAssignmentService([]), roleDbContext: roles);
+
+        (await resolver.GetPermissionsAsync(organizationId, userId)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task StoredOrganizationGrantCannotSupplyReservedPermissionEvenWithInvalidOptions()
+    {
+        await using var organizations = CreateOrganizationDbContext();
+        await using var roles = CreateRoleDbContext();
+        var organizationId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        await SeedOrganizationGraphAsync(organizations, roles, organizationId, userId, "IDENTITY.ADMIN");
+        var options = new OrganizationRoleOptions();
+        options.AssignablePermissions.Add("identity.admin");
+        var resolver = new OrganizationPermissionResolver(organizations, new StubRoleAssignmentService(["users.read"]),
+            null, roles, Microsoft.Extensions.Options.Options.Create(options));
+
+        (await resolver.GetOrganizationPermissionsAsync(organizationId, userId)).ShouldBeEmpty();
+        (await resolver.GetPermissionsAsync(organizationId, userId)).ShouldBe(["users.read"]);
     }
 
     [Fact]

@@ -47,6 +47,33 @@ public class RoleAssignmentServiceTests
     }
 
     [Fact]
+    public async Task TryAssignRolesAsync_PreservesConcurrentGrantsOutsideTheApprovedChanges()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var context = CreateContext(database);
+        var previous = new Role { Name = "Previous" };
+        var requested = new Role { Name = "Requested" };
+        var concurrent = new Role { Name = "Concurrent" };
+        var userId = Guid.NewGuid();
+        context.Roles.AddRange(previous, requested, concurrent);
+        context.UserRoles.Add(new UserRole { UserId = userId, RoleId = previous.Id });
+        await context.SaveChangesAsync();
+
+        var service = new RoleAssignmentService(context, NullLogger<RoleAssignmentService>.Instance);
+        var applied = await service.TryAssignRolesAsync(userId, [requested.Name], async (changed, token) =>
+        {
+            changed.Order().ShouldBe(new[] { previous.Id, requested.Id }.Order());
+            using var otherContext = CreateContext(database);
+            otherContext.UserRoles.Add(new UserRole { UserId = userId, RoleId = concurrent.Id });
+            await otherContext.SaveChangesAsync(token);
+            return true;
+        });
+
+        applied.ShouldBeTrue();
+        (await service.GetUserRoleNamesAsync(userId)).Order().ShouldBe(new[] { concurrent.Name, requested.Name }.Order());
+    }
+
+    [Fact]
     public async Task GetEffectivePermissionsAsync_ReturnsUnionOfRolePermissions()
     {
         // Arrange

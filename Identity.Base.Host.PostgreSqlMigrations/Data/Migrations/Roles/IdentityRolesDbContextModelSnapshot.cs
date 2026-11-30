@@ -86,6 +86,7 @@ namespace Identity.Base.Host.PostgreSqlMigrations.Data.Migrations.Roles
                         .HasColumnType("uuid");
 
                     b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");

@@ -1,3 +1,4 @@
+import { matchesUrlScope } from '@identity-base/client-core'
 import { Inject, Injectable } from '@angular/core'
 import type { HttpEvent, HttpHandler, HttpInterceptor, HttpRequest } from '@angular/common/http'
 import { Observable, from } from 'rxjs'
@@ -49,7 +50,7 @@ function shouldAttachToken(url: string, config: IdentityAngularClientConfig): bo
   }
 
   if (!include || include.length === 0) {
-    return typeof config.apiBase === 'string' && url.startsWith(config.apiBase)
+    return typeof config.apiBase === 'string' && matchesUrlScope(url, config.apiBase)
   }
 
   return include.some(rule => matchesRule(url, rule))
@@ -57,7 +58,7 @@ function shouldAttachToken(url: string, config: IdentityAngularClientConfig): bo
 
 function matchesRule(url: string, rule: IdentityTokenAttachmentRule): boolean {
   if (typeof rule === 'string') {
-    return url.startsWith(rule)
+    return matchesUrlScope(url, rule)
   }
   if (rule instanceof RegExp) {
     return rule.test(url)

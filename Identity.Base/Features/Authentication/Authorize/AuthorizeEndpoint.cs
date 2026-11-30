@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Security.Claims;
+using Identity.Base.OpenIddict;
 using Identity.Base.Identity;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -26,6 +27,9 @@ public static class AuthorizeEndpoint
         SignInManager<ApplicationUser> signInManager,
         UserManager<ApplicationUser> userManager,
         IOpenIddictScopeManager scopeManager,
+        IOpenIddictApplicationManager applications,
+        IOpenIddictAuthorizationManager authorizations,
+        IDataProtectionProvider protection,
         CancellationToken cancellationToken)
     {
         var request = Microsoft.AspNetCore.OpenIddictServerAspNetCoreHelpers.GetOpenIddictServerRequest(context);
@@ -82,9 +86,11 @@ public static class AuthorizeEndpoint
 
         var principal = await signInManager.CreateUserPrincipalAsync(user);
 
-        if (request.HasPromptValue(OpenIddictConstants.PromptValues.Consent))
+        var consentResult = await ClientConsent.CheckAsync(context, request, principal, user.Id.ToString(),
+            applications, authorizations, protection, cancellationToken);
+        if (consentResult is not null)
         {
-            principal.SetClaim("consent_granted", bool.TrueString);
+            return consentResult;
         }
 
         principal.SetClaim(OpenIddictConstants.Claims.Subject, user.Id.ToString());
@@ -107,15 +113,7 @@ public static class AuthorizeEndpoint
             }
         }
 
-        var scopes = request.GetScopes();
-        if (scopes.IsEmpty)
-        {
-            scopes = scopes.Add(OpenIddictConstants.Scopes.OpenId);
-            scopes = scopes.Add(OpenIddictConstants.Scopes.Profile);
-            scopes = scopes.Add(OpenIddictConstants.Scopes.Email);
-        }
-
-        principal.SetScopes(scopes);
+        principal.SetScopes(request.GetScopes());
 
         var resources = new HashSet<string>(StringComparer.Ordinal);
         await foreach (var resource in scopeManager.ListResourcesAsync(principal.GetScopes(), cancellationToken))
@@ -128,35 +126,9 @@ public static class AuthorizeEndpoint
             principal.SetResources(resources);
         }
 
-        principal.SetDestinations(GetDestinations);
+        principal.SetDestinations(OpenIddictClaimDestinations.GetDestinations);
 
         return Results.SignIn(principal, properties: null, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    private static IEnumerable<string> GetDestinations(Claim claim)
-    {
-        return claim.Type switch
-        {
-            OpenIddictConstants.Claims.Subject => new[]
-            {
-                OpenIddictConstants.Destinations.AccessToken,
-                OpenIddictConstants.Destinations.IdentityToken
-            },
-            OpenIddictConstants.Claims.Email => new[]
-            {
-                OpenIddictConstants.Destinations.AccessToken,
-                OpenIddictConstants.Destinations.IdentityToken
-            },
-            OpenIddictConstants.Claims.Name => new[]
-            {
-                OpenIddictConstants.Destinations.AccessToken,
-                OpenIddictConstants.Destinations.IdentityToken
-            },
-            _ when claim.Type.StartsWith("metadata:", StringComparison.OrdinalIgnoreCase) => new[]
-            {
-                OpenIddictConstants.Destinations.AccessToken
-            },
-            _ => new[] { OpenIddictConstants.Destinations.AccessToken }
-        };
-    }
 }

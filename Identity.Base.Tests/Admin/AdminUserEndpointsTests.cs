@@ -13,6 +13,7 @@ using Identity.Base.Identity;
 using Identity.Base.Data;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Configuration;
+using Identity.Base.Roles.Entities;
 using Identity.Base.Roles.Services;
 using Identity.Base.Tests;
 using Microsoft.AspNetCore.Identity;
@@ -31,6 +32,77 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
     public AdminUserEndpointsTests(IdentityApiFactory factory)
     {
         _factory = factory;
+    }
+
+    [Fact]
+    public async Task RoleAssignment_RejectsRolesOutsideActorAuthority()
+    {
+        const string email = "support-role-ceiling@example.com";
+        const string password = "AdminPass!2345";
+        var (id, _) = await CreateAdminUserAndTokenAsync(email, password, includeAdminScope: true);
+        using var scope = _factory.Services.CreateScope();
+        var assignments = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
+        await assignments.AssignRolesAsync(id, ["SupportAgent"]);
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid identity.api identity.admin");
+        using var client = CreateAuthorizedClient(token);
+        using var response = await client.PutAsJsonAsync($"/admin/users/{id:D}/roles", new { Roles = new[] { "IdentityAdmin" } });
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await assignments.GetUserRoleNamesAsync(id)).ShouldBe(["SupportAgent"]);
+        var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var records = await db.AuditEntries.Where(entry => entry.ActorUserId == id && entry.Action.StartsWith("admin.mutation."))
+            .ToListAsync();
+        var intent = records.Single(entry => entry.Action == "admin.mutation.requested");
+        var outcome = records.Single(entry => entry.Action == "admin.mutation.completed");
+        using var intentData = JsonDocument.Parse(intent.Metadata!);
+        using var outcomeData = JsonDocument.Parse(outcome.Metadata!);
+        outcomeData.RootElement.GetProperty("operationId").GetGuid().ShouldBe(intentData.RootElement.GetProperty("operationId").GetGuid());
+        outcomeData.RootElement.GetProperty("status").GetInt32().ShouldBe(403);
+    }
+
+    [Fact]
+    public async Task RoleAssignment_RequiresAuthorityToRemoveCustomRole_AndAllowsUnchangedRoles()
+    {
+        const string password = "AdminPass!2345";
+        const string supportEmail = "custom-role-manager@example.com";
+        var (supportId, _) = await CreateAdminUserAndTokenAsync(supportEmail, password, includeAdminScope: true);
+        var (targetId, _) = await CreateAdminUserAndTokenAsync("custom-role-target@example.com", password, includeAdminScope: true);
+        var (_, adminToken) = await CreateAdminUserAndTokenAsync("custom-role-admin@example.com", password, includeAdminScope: true);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var permission = await db.Permissions.SingleAsync(item => item.Name == "users.reset-mfa");
+        var customRole = new Role { Name = "CustomMfaOperator" };
+        db.Roles.Add(customRole);
+        db.RolePermissions.Add(new RolePermission { RoleId = customRole.Id, PermissionId = permission.Id });
+        await db.SaveChangesAsync();
+
+        var assignments = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
+        await assignments.AssignRolesAsync(supportId, ["SupportAgent"]);
+        await assignments.AssignRolesAsync(targetId, [customRole.Name]);
+        var supportToken = await _factory.CreateAccessTokenAsync(supportEmail, password, scope: "openid identity.api identity.admin");
+        using var support = CreateAuthorizedClient(supportToken);
+        var url = $"/admin/users/{targetId:D}/roles";
+
+        using var denied = await support.PutAsJsonAsync(url, new { Roles = Array.Empty<string>() });
+        denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await assignments.GetUserRoleNamesAsync(targetId)).ShouldBe([customRole.Name]);
+
+        using var mixed = await support.PutAsJsonAsync(url, new { Roles = new[] { "SupportAgent" } });
+        mixed.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await assignments.GetUserRoleNamesAsync(targetId)).ShouldBe([customRole.Name]);
+
+        using var added = await support.PutAsJsonAsync(url, new { Roles = new[] { customRole.Name, "SupportAgent" } });
+        added.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await assignments.GetUserRoleNamesAsync(targetId)).Order().ShouldBe(new[] { customRole.Name, "SupportAgent" }.Order());
+
+        using var removed = await support.PutAsJsonAsync(url, new { Roles = new[] { customRole.Name } });
+        removed.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await assignments.GetUserRoleNamesAsync(targetId)).ShouldBe([customRole.Name]);
+
+        using var admin = CreateAuthorizedClient(adminToken);
+        using var cleared = await admin.PutAsJsonAsync(url, new { Roles = Array.Empty<string>() });
+        cleared.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await assignments.GetUserRoleNamesAsync(targetId)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -231,6 +303,50 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
         updated.PhoneNumberConfirmed.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(true, "+12025550122", true)]
+    [InlineData(true, "+12025550122", false)]
+    [InlineData(false, "+12025550121", true)]
+    [InlineData(true, "", false)]
+    [InlineData(true, "+12025550121", false)]
+    public async Task ProfileEditorCannotChangeVerifiedSmsDestination(bool initiallyConfirmed, string requestedPhone, bool confirm)
+    {
+        const string password = "AdminPass!2345";
+        var email = $"profile-editor-{Guid.NewGuid():N}@example.com";
+        var (actorId, _) = await CreateAdminUserAndTokenAsync(email, password, includeAdminScope: true);
+        using var scope = _factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>().AssignRolesAsync(actorId, ["SupportAgent"]);
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var target = new ApplicationUser
+        {
+            UserName = $"sms-{Guid.NewGuid():N}@example.com",
+            PhoneNumber = "+12025550121",
+            PhoneNumberConfirmed = initiallyConfirmed,
+            DisplayName = "Original"
+        };
+        target.Email = target.UserName;
+        target.SetProfileMetadata(new Dictionary<string, string?> { ["displayName"] = "Original" });
+        (await users.CreateAsync(target)).Succeeded.ShouldBeTrue();
+
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid identity.api identity.admin");
+        using var client = CreateAuthorizedClient(token);
+        using var response = await client.PutAsJsonAsync($"/admin/users/{target.Id:D}", new
+        {
+            target.ConcurrencyStamp, DisplayName = "Changed", PhoneNumber = requestedPhone, PhoneNumberConfirmed = confirm
+        });
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var stored = await client.GetFromJsonAsync<AdminUserDetailDto>($"/admin/users/{target.Id:D}", JsonOptions);
+        stored!.PhoneNumber.ShouldBe("+12025550121");
+        stored.PhoneNumberConfirmed.ShouldBe(initiallyConfirmed);
+        stored.DisplayName.ShouldBe("Original");
+        using var editProfile = await client.PutAsJsonAsync($"/admin/users/{target.Id:D}", new
+        {
+            stored.ConcurrencyStamp, DisplayName = "Profile only",
+            stored.PhoneNumber, stored.PhoneNumberConfirmed
+        });
+        editProfile.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task LockAndUnlockUser_UpdatesLockoutState()
     {
@@ -331,7 +447,10 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
     [Fact]
     public async Task UpdateRoles_ReplacesAssignments()
     {
-        var (_, token) = await CreateAdminUserAndTokenAsync("admin-roles@example.com", "AdminPass!2345", includeAdminScope: true);
+        var (actorId, token) = await CreateAdminUserAndTokenAsync("admin-roles@example.com", "AdminPass!2345", includeAdminScope: true);
+        using var scope = _factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>()
+            .AssignRolesAsync(actorId, ["IdentityAdmin", "StandardUser"]);
         using var client = CreateAuthorizedClient(token);
 
         var createResponse = await client.PostAsJsonAsync("/admin/users", new { Email = "roles-user@example.com" }, JsonOptions);

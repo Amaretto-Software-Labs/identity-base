@@ -22,7 +22,7 @@ using OpenIddict.Abstractions;
 namespace Identity.Base.Tests.Admin;
 
 [Collection("AdminEndpoints")]
-public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
+public partial class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
 {
     private readonly IdentityApiFactory _factory;
 
@@ -115,22 +115,18 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
     [Fact]
     public async Task CreateRole_AcceptsSnakeCasePermissionIds()
     {
-        var (_, token) = await CreateAdminUserAndTokenAsync("roles-snake-case-admin@example.com", "AdminPass!2345");
+        var (actorId, token) = await CreateAdminUserAndTokenAsync("roles-snake-case-admin@example.com", "AdminPass!2345");
 
         using (var scope = _factory.Services.CreateScope())
         {
             var roleDb = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
-            if (!await roleDb.Permissions.AnyAsync(permission => permission.Name == "reports_read"))
-            {
-                roleDb.Permissions.Add(new Permission
-                {
-                    Id = Guid.NewGuid(),
-                    Name = "reports_read",
-                    Description = "View reports"
-                });
-
-                await roleDb.SaveChangesAsync();
-            }
+            var permission = new Permission { Name = "reports_read", Description = "View reports" };
+            var reporting = new Role { Name = "ReportCatalogOperator" };
+            roleDb.Permissions.Add(permission);
+            roleDb.Roles.Add(reporting);
+            roleDb.RolePermissions.Add(new RolePermission { RoleId = reporting.Id, PermissionId = permission.Id });
+            roleDb.UserRoles.Add(new UserRole { UserId = actorId, RoleId = reporting.Id });
+            await roleDb.SaveChangesAsync();
         }
 
         using var client = CreateAuthorizedClient(token);
@@ -285,6 +281,106 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
+    public async Task DelegatedRoleEditor_CanChangeOnlyHeldPermissions_AndCannotChangeProtectedRoleIdentity()
+    {
+        const string email = "delegated-role-editor@example.com";
+        const string password = "AdminPass!2345";
+        var (actorId, _) = await CreateAdminUserAndTokenAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var permissions = await db.Permissions.Where(item => item.Name == "roles.manage" || item.Name == "users.read" || item.Name == "users.lock" || item.Name == "identity.admin")
+            .ToDictionaryAsync(item => item.Name);
+        var editor = new Role { Name = "ScopedCatalogEditor" };
+        var other = new Role { Name = "LockOperators" };
+        db.Roles.AddRange(editor, other);
+        db.RolePermissions.AddRange(
+            new RolePermission { RoleId = editor.Id, PermissionId = permissions["identity.admin"].Id },
+            new RolePermission { RoleId = editor.Id, PermissionId = permissions["roles.manage"].Id },
+            new RolePermission { RoleId = editor.Id, PermissionId = permissions["users.read"].Id },
+            new RolePermission { RoleId = other.Id, PermissionId = permissions["users.lock"].Id });
+        await db.SaveChangesAsync();
+        await scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>().AssignRolesAsync(actorId, [editor.Name]);
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid identity.api identity.admin");
+        using var client = CreateAuthorizedClient(token);
+
+        using var create = await client.PostAsJsonAsync("/admin/roles", new { Name = "Locks", Permissions = new[] { "users.lock" } });
+        create.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var selfGrant = await client.PutAsJsonAsync($"/admin/roles/{editor.Id:D}", new
+        {
+            editor.ConcurrencyStamp, Permissions = new[] { "roles.manage", "users.read", "users.lock" }
+        });
+        selfGrant.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        using var reservedName = await client.PostAsJsonAsync("/admin/roles", new { Name = "IdenTityADMIN", Permissions = Array.Empty<string>() });
+        reservedName.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var renameToAdmin = await client.PutAsJsonAsync($"/admin/roles/{editor.Id:D}", new
+        {
+            editor.ConcurrencyStamp, Name = "IdenTityADMIN", Permissions = new[] { "roles.manage", "users.read" }
+        });
+        renameToAdmin.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var url = $"/admin/roles/{other.Id:D}";
+        using var stripped = await client.PutAsJsonAsync(url, new { other.ConcurrencyStamp, Permissions = Array.Empty<string>() });
+        stripped.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var renamed = await client.PutAsJsonAsync(url, new { other.ConcurrencyStamp, Name = "RenamedOperators", Permissions = new[] { "users.lock" } });
+        renamed.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deleted = await client.DeleteAsync(url);
+        deleted.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var admin = await db.Roles.Include(role => role.RolePermissions).ThenInclude(grant => grant.Permission)
+            .SingleAsync(role => role.Name == "IdentityAdmin");
+        using var edited = await client.PutAsJsonAsync($"/admin/roles/{admin.Id:D}", new
+        {
+            admin.ConcurrencyStamp, Description = "Changed", Permissions = admin.RolePermissions.Select(grant => grant.Permission.Name)
+        });
+        edited.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        (await db.RolePermissions.Where(grant => grant.RoleId == editor.Id).Select(grant => grant.Permission.Name)
+            .OrderBy(name => name).ToArrayAsync()).ShouldBe(["identity.admin", "roles.manage", "users.read"]);
+        using var allowed = await client.PutAsJsonAsync(url, new { other.ConcurrencyStamp, Permissions = new[] { "users.read", "users.lock" } });
+        allowed.StatusCode.ShouldBe(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task RoleDefinitionWrite_RejectsConcurrentPermissionChangesUsingTheStoredStamp()
+    {
+        using var firstScope = _factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var role = new Role { Name = $"ConcurrentEditor-{Guid.NewGuid():N}" };
+        first.Roles.Add(role);
+        await first.SaveChangesAsync();
+
+        using var secondScope = _factory.Services.CreateScope();
+        var second = secondScope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var current = await second.Roles.SingleAsync(item => item.Id == role.Id);
+        var permission = await second.Permissions.FirstAsync(item => item.Name == "users.read");
+        second.RolePermissions.Add(new RolePermission { RoleId = current.Id, PermissionId = permission.Id });
+        current.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+        await second.SaveChangesAsync();
+
+        role.Description = "Stale edit";
+        role.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+        await Should.ThrowAsync<DbUpdateConcurrencyException>(() => first.SaveChangesAsync());
+        (await second.Roles.AsNoTracking().SingleAsync(item => item.Id == role.Id)).Description.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DeleteRole_FailsWhenAssignedToAServicePrincipal()
+    {
+        var (id, _, _, token) = await CreateRoleAsync("roles-service-principal@example.com", "AdminPass!2345");
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var assignment = new ServicePrincipalRole { RoleId = id, ServicePrincipalId = Guid.NewGuid() };
+        db.ServicePrincipalRoles.Add(assignment);
+        await db.SaveChangesAsync();
+
+        using var client = CreateAuthorizedClient(token);
+        using var response = await client.DeleteAsync($"/admin/roles/{id:D}");
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await db.ServicePrincipalRoles.AnyAsync(item => item.RoleId == id)).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task DeleteRole_SucceedsWhenUnused()
     {
         var (roleId, _, _, token) = await CreateRoleAsync("roles-delete-unused@example.com", "AdminPass!2345", new[] { "users.read" });
@@ -361,9 +457,9 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
         return (detail!.Id, roleName, detail.ConcurrencyStamp, token);
     }
 
-    private async Task<(Guid UserId, string AccessToken)> CreateAdminUserAndTokenAsync(string email, string password)
+    private async Task<(Guid UserId, string AccessToken)> CreateAdminUserAndTokenAsync(string email, string password, WebApplicationFactory<Program>? host = null)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = (host ?? _factory).Services.CreateScope();
         await scope.ServiceProvider.SeedIdentityRolesAsync();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var roleAssignment = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
@@ -389,15 +485,15 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
             await roleAssignment.AssignRolesAsync(existing.Id, new[] { "IdentityAdmin" });
         }
 
-        var accessToken = await _factory.CreateAccessTokenAsync(email, password, scope: "openid profile email identity.api identity.admin");
+        var accessToken = await _factory.CreateAccessTokenAsync(email, password, factory: host, scope: "openid profile email identity.api identity.admin");
         accessToken.ShouldNotBeNullOrWhiteSpace();
 
         return (existing!.Id, accessToken);
     }
 
-    private HttpClient CreateAuthorizedClient(string token)
+    private HttpClient CreateAuthorizedClient(string token, WebApplicationFactory<Program>? host = null)
     {
-        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        var client = (host ?? _factory).CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://localhost"),
             HandleCookies = false

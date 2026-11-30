@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Identity.Base.Abstractions;
 using Identity.Base.Abstractions.Pagination;
 using Identity.Base.Identity;
 using Identity.Base.Organizations.Abstractions;
@@ -124,7 +125,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
     [Fact]
     public async Task Admin_ReadOnly_Role_Cannot_Manage_Organizations()
     {
-        var roleName = await EnsureRoleWithPermissionsAsync($"OrgReadOnlyAdmin-{Guid.NewGuid():N}", AdminOrganizationPermissions.OrganizationsRead);
+        var roleName = await EnsureRoleWithPermissionsAsync($"OrgReadOnlyAdmin-{Guid.NewGuid():N}", IdentityAdminScope.Name, AdminOrganizationPermissions.OrganizationsRead);
         var (_, token) = await CreateAdminUserAndTokenAsync("admin-readonly@example.com", "AdminPass!2345", includeAdminScope: true, roleNames: new[] { roleName });
 
         using var client = CreateAuthorizedClient(token);
@@ -508,8 +509,52 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
         });
         updatePermissions.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
+        var rejected = await client.PutAsJsonAsync($"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}/permissions", new
+        {
+            Permissions = new[] { "users.read" }
+        });
+        rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var unchanged = await client.GetFromJsonAsync<OrganizationRolePermissionsResponse>(
+            $"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}/permissions", JsonOptions);
+        unchanged!.Explicit.ShouldBe(new[] { "user.organizations.members.read" });
+
         var deleteResponse = await client.DeleteAsync($"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}");
         deleteResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task DelegatedRoleEditor_CanChangeOnlyPermissionsTheyHoldInTheOrganization()
+    {
+        const string email = "delegated-role-editor@example.com";
+        const string password = "UserPass!2345";
+        const string manageRoles = UserOrganizationPermissions.OrganizationRolesManage;
+        const string readMembers = UserOrganizationPermissions.OrganizationMembersRead;
+        const string manageMembers = UserOrganizationPermissions.OrganizationMembersManage;
+        var organizationId = await CreateOrganizationAsync($"editor-{Guid.NewGuid():N}", "Delegated edits");
+        var (editorId, _) = await CreateStandardUserAndTokenAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var roles = scope.ServiceProvider.GetRequiredService<IOrganizationRoleService>();
+        var editor = await roles.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organizationId, Name = "Delegated editor" });
+        await roles.UpdatePermissionsAsync(editor.Id, organizationId, [manageRoles, readMembers]);
+        var memberships = scope.ServiceProvider.GetRequiredService<IOrganizationMembershipService>();
+        await memberships.AddMemberAsync(new OrganizationMembershipRequest { OrganizationId = organizationId, UserId = editorId, RoleIds = [editor.Id] });
+
+        var target = await roles.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organizationId, Name = "Delegated target" });
+        using var client = CreateAuthorizedClient(await RefreshUserTokenAsync(email, password));
+        var targetUrl = $"/users/me/organizations/{organizationId:D}/roles/{target.Id:D}";
+        using var allowed = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = new[] { readMembers } });
+        allowed.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        using var rejected = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = new[] { readMembers, manageMembers } });
+        rejected.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await roles.GetPermissionsAsync(target.Id, organizationId)).Explicit.ShouldBe(new[] { readMembers });
+
+        await roles.UpdatePermissionsAsync(target.Id, organizationId, [manageMembers]);
+        using var remove = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = Array.Empty<string>() });
+        remove.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var delete = await client.DeleteAsync(targetUrl);
+        delete.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await roles.GetPermissionsAsync(target.Id, organizationId)).Explicit.ShouldBe(new[] { manageMembers });
     }
 
     [Fact]
@@ -770,6 +815,13 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
         });
         inviteResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
 
+        using var scope = _factory.Services.CreateScope();
+        var delegation = scope.ServiceProvider.GetRequiredService<OrganizationRoleDelegation>();
+        var ownerRoleId = await GetSystemRoleIdAsync("OrgOwner");
+        (await delegation.CanAssignAsync(organizationId, managerId, [ownerRoleId], default)).ShouldBeFalse();
+        var memberRoleId = await GetSystemRoleIdAsync("OrgMember");
+        (await delegation.CanAssignAsync(organizationId, managerId, [memberRoleId], default)).ShouldBeTrue();
+
         var roleResponse = await client.PostAsJsonAsync($"/users/me/organizations/{organizationId:D}/roles", new
         {
             Name = $"ManagerRole-{Guid.NewGuid():N}",
@@ -858,6 +910,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
 
         var roleName = await EnsureRoleWithPermissionsAsync(
             $"OrgMemberManager-{Guid.NewGuid():N}",
+            IdentityAdminScope.Name,
             AdminOrganizationPermissions.OrganizationsRead,
             AdminOrganizationPermissions.OrganizationMembersRead,
             AdminOrganizationPermissions.OrganizationMembersManage,
@@ -896,6 +949,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
 
         var roleName = await EnsureRoleWithPermissionsAsync(
             $"OrgRoleManager-{Guid.NewGuid():N}",
+            IdentityAdminScope.Name,
             AdminOrganizationPermissions.OrganizationsRead,
             AdminOrganizationPermissions.OrganizationRolesRead,
             AdminOrganizationPermissions.OrganizationRolesManage);

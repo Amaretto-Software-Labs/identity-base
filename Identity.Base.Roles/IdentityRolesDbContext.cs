@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Identity.Base.Roles;
 
-public class IdentityRolesDbContext(DbContextOptions<IdentityRolesDbContext> options)
+public partial class IdentityRolesDbContext(DbContextOptions<IdentityRolesDbContext> options)
     : DbContext(options), IRoleDbContext
 {
     public DbSet<Role> Roles => Set<Role>();

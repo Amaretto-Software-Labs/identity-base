@@ -15,7 +15,7 @@ This guide walks operators through enabling and using the Identity Base admin su
 ## 2. Configuration Checklist
 1. **Roles & Permissions**
    - Define admin-facing permissions under `Permissions:Definitions` in configuration.
-   - Verify `Roles:Definitions` maps each role to the required permission set (e.g., `identity.admin` role includes `users.*` and `roles.*`).
+   - Grant the reserved `identity.admin` permission to global roles that use the admin API. Assign each role the endpoint permissions it needs. In the reference host, `SupportAgent` can request the admin scope and still has only its four user-management permissions.
    - Set `Roles:DefaultAdminRoles` to assign the admin role automatically when you seed or create an administrator.
    - Tune diagnostic logging thresholds via `Identity:Admin:Diagnostics:SlowQueryThreshold` (defaults to `00:00:00.500`).
 
@@ -44,6 +44,7 @@ This guide walks operators through enabling and using the Identity Base admin su
 - **CRUD:** create, edit, or delete roles (system roles cannot be deleted or renamed).
 - **List Options:** `GET /admin/roles` supports the same `page`/`pageSize` pattern plus `search`, `isSystemRole`, and `sort` (`name[:desc]`, `userCount[:asc|:desc]`).
 - **Permissions:** select from the catalog defined in configuration. The admin UI can paste an existing permission ID that is not visible in the current page, but it does not create new catalog entries. For new permission IDs, prefer lowercase letters, digits, periods, hyphens, or underscores, and avoid spaces. `GET /admin/permissions` mirrors the paging API (`page`, `pageSize`, `search`, `sort=name|roleCount`) for large catalogs.
+- Role editors need a current `roles.manage` grant and each permission they add or remove. Renaming or deleting a role requires authority over its full permission set. Editing a configured default admin role also requires the editor to hold that role. The API reserves configured default admin names for their original roles.
 - **Usage Count:** each role entry shows how many users are assigned, preventing accidental removal of in-use roles.
 
 ### 4.3 Service Principals (`/admin/service-principals`)
@@ -58,8 +59,8 @@ Grant only the permissions each operator needs:
 | `service-principals.create` | Create a principal and receive its generated immutable client ID. |
 | `service-principals.update` | Change display names using optimistic concurrency. |
 | `service-principals.disable` | Disable or restore a principal. |
-| `service-principals.manage-roles` | Replace global RBAC role assignments. |
-| `service-principals.manage-credentials` | Issue, revoke, and revoke-all credentials. |
+| `service-principals.manage-roles` | Add or remove global roles whose permissions the operator holds. Changing a configured default admin role also requires the operator to hold that role. |
+| `service-principals.manage-credentials` | Issue credentials for principals whose assigned roles the operator can delegate. Revoke a credential or all credentials for a principal. |
 
 Recommended provisioning and rotation workflow:
 
@@ -82,7 +83,7 @@ Disabling a principal revokes all credentials and OpenIddict token entries. Rest
 - `POST /admin/users/{id}/lock` / `unlock` — mutate lockout state (`users.lock`).
 - `POST /admin/users/{id}/force-password-reset` — send reset email (`users.reset-password`).
 - `POST /admin/users/{id}/mfa/reset` — clear MFA enrollment (`users.reset-mfa`).
-- `PUT /admin/users/{id}/roles` — replace role assignments (`users.manage-roles`).
+- `PUT /admin/users/{id}/roles` replaces global role assignments. The caller needs `users.manage-roles` and every permission in each role they add or remove. Keep other assigned roles in the submitted list to preserve them. Adding or removing a configured default admin role also requires the caller to hold that role. Hosts with a custom `IRoleAssignmentService` must implement `TryAssignRolesAsync` and apply only the immutable role IDs its callback approves. Registration uses `AddRolesAsync` to append configured defaults while preserving existing grants.
 - `DELETE /admin/users/{id}` — soft delete (`users.delete`).
 - `POST /admin/users/{id}/restore` — restore (`users.delete`).
 - `GET /admin/roles` — list roles (`roles.read`).

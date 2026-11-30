@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Identity.Base.Logging;
@@ -44,26 +46,25 @@ public static class AuditEventTypes
     public const string PasswordChanged = "password.changed";
 }
 
-internal sealed class AuditLogger : IAuditLogger
+internal sealed class AuditLogger(ILogger<AuditLogger> logger, IHttpContextAccessor http, AdminMutationAudit mutations) : IAuditLogger
 {
-    private readonly ILogger<AuditLogger> _logger;
+    public Task LogAsync(string eventType, Guid userId, object? details = null, CancellationToken cancellationToken = default) =>
+        WriteAsync(eventType, userId, details, cancellationToken);
 
-    public AuditLogger(ILogger<AuditLogger> logger)
-    {
-        _logger = logger;
-    }
+    public Task LogAnonymousAsync(string eventType, object? details = null, CancellationToken cancellationToken = default) =>
+        WriteAsync(eventType, null, details, cancellationToken);
 
-    public Task LogAsync(string eventType, Guid userId, object? details = null, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        _logger.LogInformation("Audit event {EventType} for user {UserId} {@Details}", eventType, userId, details);
-        return Task.CompletedTask;
-    }
-
-    public Task LogAnonymousAsync(string eventType, object? details = null, CancellationToken cancellationToken = default)
+    private async Task WriteAsync(string eventType, Guid? target, object? details, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _logger.LogInformation("Audit event {EventType} for anonymous {@Details}", eventType, details);
-        return Task.CompletedTask;
+        var principal = http.HttpContext?.User;
+        var subject = principal?.FindFirstValue("sub") ?? principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (eventType.StartsWith("admin.", StringComparison.Ordinal))
+        {
+            var context = http.HttpContext ?? throw new InvalidOperationException("Administrative audit requires a request.");
+            await mutations.AppendAsync(context, eventType, target, details, cancellationToken);
+        }
+
+        logger.LogInformation("Audit event {EventType} by {ActorSubject} for {TargetId} {@Details}", eventType, subject, target, details);
     }
 }

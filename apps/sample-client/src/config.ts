@@ -29,7 +29,7 @@ export const CONFIG = {
   authorizeRedirectUri:
     (import.meta.env.VITE_AUTHORIZE_REDIRECT as string | undefined) ?? `${window.location.origin}/auth/callback`,
   authorizeScope:
-    (import.meta.env.VITE_AUTHORIZE_SCOPE as string | undefined) ?? 'openid profile email offline_access identity.api',
+    (import.meta.env.VITE_AUTHORIZE_SCOPE as string | undefined) ?? 'openid profile email offline_access identity.api identity.admin',
   externalProviders: parseExternalProviders(import.meta.env.VITE_EXTERNAL_PROVIDERS as string | undefined),
 }
 

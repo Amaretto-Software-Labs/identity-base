@@ -1,3 +1,4 @@
+using Identity.Base.Abstractions;
 using Identity.Base.Identity;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
@@ -40,6 +41,23 @@ public sealed class OrganizationRoleSeeder
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
+        using (await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken))
+        {
+            await SeedConfiguredRolesAsync(cancellationToken);
+        }
+        foreach (var callback in _seedCallbacks.OrganizationSeedCallbacks)
+        {
+            await callback(_serviceProvider, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SeedConfiguredRolesAsync(CancellationToken cancellationToken)
+    {
+        if (_options.HasReservedSeedGrant())
+        {
+            throw new InvalidOperationException($"{IdentityAdminScope.Name} is reserved for global roles and cannot be seeded on an organization role.");
+        }
+
         var definitions = (_options.DefaultRoles ?? new List<OrganizationRoleDefinitionOptions>())
             .Where(definition => !string.IsNullOrWhiteSpace(definition.Name))
             .Select(definition => NormalizeDefinition(definition))
@@ -81,11 +99,6 @@ public sealed class OrganizationRoleSeeder
                 updatedCount,
                 permissionsAdded,
                 permissionsRemoved);
-        }
-
-        foreach (var callback in _seedCallbacks.OrganizationSeedCallbacks)
-        {
-            await callback(_serviceProvider, cancellationToken).ConfigureAwait(false);
         }
     }
 

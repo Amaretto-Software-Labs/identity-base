@@ -18,6 +18,7 @@ public sealed class RoleConfiguration : IEntityTypeConfiguration<Role>
             .HasMaxLength(256);
 
         builder.Property(role => role.ConcurrencyStamp)
+            .IsConcurrencyToken()
             .IsRequired()
             .HasMaxLength(64);
 

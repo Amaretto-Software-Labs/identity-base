@@ -69,6 +69,12 @@ Apply these migrations (for example during deploy or CI) before the hosted seed 
 
 ## Public Surface
 
+### Delegated membership and role changes
+
+Member role updates apply the additions and removals the caller is authorized to make. A member deletion returns `409 Conflict` if another administrator changes the membership's grants during authorization. Reload the membership before retrying. Accepting an invitation adds the roles listed in that invitation and preserves other grants and revocations.
+
+Hosts that replace `IOrganizationMembershipService` must implement `TryUpdateMembershipAsync`, `TryRemoveMemberAsync`, and `AddRolesAsync` for these operations. Hosts that replace `IOrganizationRoleService` must implement `TryUpdatePermissionsAsync` and `TryDeleteAsync` for member-facing role management.
+
 ### Minimal APIs
 
 | Route | Description | Permission |

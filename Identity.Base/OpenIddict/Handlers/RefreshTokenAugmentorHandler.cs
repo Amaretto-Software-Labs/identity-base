@@ -75,6 +75,11 @@ internal sealed class RefreshTokenAugmentorHandler : IOpenIddictServerHandler<Op
             return;
         }
 
+        foreach (var claimType in _augmentors.SelectMany(augmentor => augmentor.RecomputedClaimTypes).Distinct())
+        {
+            principal.RemoveClaims(claimType);
+        }
+
         foreach (var augmentor in _augmentors)
         {
             await augmentor.AugmentAsync(user, principal, context.CancellationToken).ConfigureAwait(false);

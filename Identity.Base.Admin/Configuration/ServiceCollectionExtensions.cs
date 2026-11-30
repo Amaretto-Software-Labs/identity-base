@@ -21,6 +21,7 @@ public static class ServiceCollectionExtensions
 
         var rolesBuilder = services.AddIdentityRoles(configuration, configureDbContext);
 
+        services.TryAddScoped<GlobalRoleDelegation>();
         services.TryAddSingleton<IPermissionScopeResolver, DefaultPermissionScopeResolver>();
         services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHandler>();
         return rolesBuilder;

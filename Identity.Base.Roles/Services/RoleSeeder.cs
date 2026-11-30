@@ -166,6 +166,7 @@ public sealed class RoleSeeder : IRoleSeeder
 
         foreach (var roleDefinition in _roleOptions.Definitions)
         {
+            var changed = false;
             if (!existingRoles.TryGetValue(roleDefinition.Name, out var role))
             {
                 role = new Role
@@ -180,6 +181,7 @@ public sealed class RoleSeeder : IRoleSeeder
             }
             else
             {
+                changed = role.Description != roleDefinition.Description || role.IsSystemRole != roleDefinition.IsSystemRole;
                 role.Description = roleDefinition.Description;
                 role.IsSystemRole = roleDefinition.IsSystemRole;
             }
@@ -206,6 +208,7 @@ public sealed class RoleSeeder : IRoleSeeder
                 {
                     _dbContext.RolePermissions.Remove(rolePermission);
                     rolePermissions.Remove(rolePermission);
+                    changed = true;
                 }
             }
 
@@ -240,7 +243,13 @@ public sealed class RoleSeeder : IRoleSeeder
 
                     _dbContext.RolePermissions.Add(rolePermission);
                     rolePermissions.Add(rolePermission);
+                    changed = true;
                 }
+            }
+
+            if (changed && existingRoleIds.Contains(role.Id))
+            {
+                role.ConcurrencyStamp = Guid.NewGuid().ToString("N");
             }
         }
 

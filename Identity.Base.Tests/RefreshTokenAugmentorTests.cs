@@ -7,6 +7,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Identity.Base.Identity;
+using Identity.Base.Roles.Services;
+using Identity.Base.Organizations.Claims;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
 using Identity.Base.Organizations.Services;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
+using OpenIddict.Validation;
 using Shouldly;
 using Xunit;
 using Identity.Base.Tests.Organizations;
@@ -108,6 +111,31 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
     }
 
     [Fact]
+    public async Task RefreshToken_RemovesMembershipClaimWhenLastMembershipIsRevoked()
+    {
+        const string email = "refresh-last-membership@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var user = await services.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
+        var organization = await services.GetRequiredService<IOrganizationService>().CreateAsync(
+            new OrganizationCreateRequest { Slug = $"test-{Guid.NewGuid():N}", DisplayName = "Membership refresh" });
+        var memberships = services.GetRequiredService<IOrganizationMembershipService>();
+        await memberships.AddMemberAsync(new OrganizationMembershipRequest { OrganizationId = organization.Id, UserId = user!.Id });
+
+        var issued = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.api");
+        using var before = JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(issued.AccessToken.Split('.')[1]));
+        before.RootElement.GetProperty(OrganizationClaimTypes.OrganizationMemberships).GetString().ShouldBe(organization.Id.ToString("D"));
+        await memberships.RemoveMemberAsync(organization.Id, user.Id);
+
+        using var client = _factory.CreateClient();
+        var renewed = await RefreshTokenAsync(client, issued.RefreshToken!);
+        using var after = JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(renewed.AccessToken!.Split('.')[1]));
+        after.RootElement.TryGetProperty(OrganizationClaimTypes.OrganizationMemberships, out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task PermissionsEndpoint_WithHeader_BeforeRefresh_ReturnsForbidden()
     {
         // Arrange: seed user and obtain initial tokens
@@ -170,6 +198,39 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
 
         // Assert: middleware denies due to missing org:memberships claim in the original token
         meResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RefreshToken_DropsAdminPermissionAfterAssignmentIsRevoked()
+    {
+        const string email = "refresh-revoked-admin@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
+        var roles = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
+        await roles.AssignRolesAsync(user!.Id, ["IdentityAdmin"]);
+        var tokens = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.api identity.admin");
+
+        var validator = scope.ServiceProvider.GetRequiredService<OpenIddictValidationService>();
+        var granted = await validator.ValidateAccessTokenAsync(tokens.AccessToken);
+        granted.HasScope("identity.admin").ShouldBeTrue();
+        granted.GetAudiences().ShouldContain("identity.admin");
+
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        using var before = await client.GetAsync("/admin/organizations");
+        before.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await roles.AssignRolesAsync(user.Id, []);
+        client.DefaultRequestHeaders.Authorization = null;
+        var renewed = await RefreshTokenAsync(client, tokens.RefreshToken!);
+        var downgraded = await validator.ValidateAccessTokenAsync(renewed.AccessToken!);
+        downgraded.HasScope("identity.admin").ShouldBeFalse();
+        downgraded.GetAudiences().ShouldNotContain("identity.admin");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", renewed.AccessToken);
+        using var after = await client.GetAsync("/admin/organizations");
+        after.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -275,5 +336,4 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
     }
 
 
-    // No JWT parsing needed for behavior test
 }

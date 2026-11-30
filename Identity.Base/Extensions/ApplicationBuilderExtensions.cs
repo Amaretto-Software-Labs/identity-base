@@ -19,12 +19,29 @@ public static class ApplicationBuilderExtensions
 
         configureLogging?.Invoke(app);
 
+        app.UseForwardedHeaders();
+        if (!app.Environment.IsDevelopment())
+        {
+            app.Use(async (context, next) =>
+            {
+                if (!context.Request.IsHttps && !context.Request.Path.Equals("/healthz"))
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+                await next();
+            });
+        }
+
+        app.UseCors(CorsSettings.PolicyName);
+        app.UseAuthentication();
+
         var scopeLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Identity.Base.RequestScope");
 
         app.Use(async (context, next) =>
         {
             var correlationId = context.TraceIdentifier;
-            var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous";
+            var userId = context.User.FindFirstValue("sub") ?? context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous";
 
             using (scopeLogger.BeginScope(new Dictionary<string, object?>
                    {
@@ -37,8 +54,6 @@ public static class ApplicationBuilderExtensions
             }
         });
 
-        app.UseCors(CorsSettings.PolicyName);
-        app.UseAuthentication();
         app.UseAuthorization();
 
         return app;

@@ -8,7 +8,7 @@ This Aspire app host runs the entire sample landscape:
 - `sample-api` & `sample-client` – the lightweight API/SPA pair that ships with the repository.
 
 ## Prerequisites
-- .NET 9 SDK installed.
+- Install the .NET 9 SDK and run `dotnet dev-certs https --trust`. Both Vite clients use the ASP.NET Core development certificate. To supply a local PEM certificate instead, set `SAMPLE_HTTPS_CERT` and `SAMPLE_HTTPS_KEY` before startup.
 - Node.js ≥ 18 available on your PATH.
 - Run `npm install` once inside `apps/org-sample-client` and `apps/sample-client` before starting the host so the dev servers have their dependencies.
 - A PostgreSQL instance that matches the connection string expected by the samples (defaults to `Host=localhost;Port=5432;Database=identity_org_sample;Username=postgres;Password=P@ssword123`). Edit `ConnectionStrings:Primary` in `Samples.AppHost` settings or set the environment variable before launching if you use a different server/container.
@@ -22,11 +22,11 @@ The Aspire dashboard will open automatically. From there you can launch each web
 
 | Resource | Default URL |
 | --- | --- |
-| org-sample-client | http://localhost:5173 |
-| org-sample-api | http://localhost:8080 |
-| sample-client | http://localhost:5174 |
-| sample-api | http://localhost:8082 |
-| identity-base-host | http://localhost:8081 |
+| org-sample-client | https://localhost:5173 |
+| org-sample-api | https://localhost:8182 |
+| sample-client | https://localhost:5174 |
+| sample-api | https://localhost:8199 |
+| identity-base-host | https://localhost:8181 |
 | Aspire dashboard | Usually http://localhost:18888 (shown in console output) |
 
 > `org-sample-api` and `identity-base-host` apply EF Core migrations automatically on startup.

@@ -25,10 +25,7 @@ public sealed class DefaultUserRoleAssignmentListener : IUserCreationListener
 
     public async Task OnUserCreatedAsync(ApplicationUser user, CancellationToken cancellationToken = default)
     {
-        if (user is null)
-        {
-            throw new ArgumentNullException(nameof(user));
-        }
+        ArgumentNullException.ThrowIfNull(user);
 
         if (_roleOptions.DefaultUserRoles is null || _roleOptions.DefaultUserRoles.Count == 0)
         {
@@ -46,14 +43,6 @@ public sealed class DefaultUserRoleAssignmentListener : IUserCreationListener
             return;
         }
 
-        var existingRoles = await _roleAssignmentService.GetUserRoleNamesAsync(user.Id, cancellationToken).ConfigureAwait(false);
-        var combined = distinctRoles
-            .Concat(existingRoles ?? Array.Empty<string>())
-            .Where(role => !string.IsNullOrWhiteSpace(role))
-            .Select(role => role.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        await _roleAssignmentService.AssignRolesAsync(user.Id, combined, cancellationToken).ConfigureAwait(false);
+        await _roleAssignmentService.AddRolesAsync(user.Id, distinctRoles, cancellationToken).ConfigureAwait(false);
     }
 }

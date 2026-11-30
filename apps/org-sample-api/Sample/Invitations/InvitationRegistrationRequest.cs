@@ -9,7 +9,5 @@ public sealed class InvitationRegistrationRequest
 
     public string Email { get; set; } = string.Empty;
 
-    public string Password { get; set; } = string.Empty;
-
     public IDictionary<string, string?> Metadata { get; set; } = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 }

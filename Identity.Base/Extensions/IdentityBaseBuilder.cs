@@ -19,6 +19,7 @@ using Identity.Base.Health;
 using Identity.Base.Identity;
 using Identity.Base.Lifecycle;
 using Identity.Base.Logging;
+using Identity.Base.Features.Security;
 using Identity.Base.OpenIddict;
 using Identity.Base.OpenIddict.Handlers;
 using Identity.Base.OpenIddict.KeyManagement;
@@ -296,6 +297,7 @@ public sealed class IdentityBaseBuilder
 
     private void ConfigureOpenIddict()
     {
+        GlobalPermissionScopeFilter.Register(Services);
         Services.AddOpenIddict()
             .AddCore(options =>
             {
@@ -307,6 +309,7 @@ public sealed class IdentityBaseBuilder
             {
                 options.SetAuthorizationEndpointUris("/connect/authorize")
                        .SetTokenEndpointUris("/connect/token")
+                    .SetRevocationEndpointUris("/connect/revoke")
                     .SetUserInfoEndpointUris("/connect/userinfo")
                        .SetIntrospectionEndpointUris("/connect/introspect");
 
@@ -334,6 +337,7 @@ public sealed class IdentityBaseBuilder
             .AddValidation(options =>
             {
                 options.UseLocalServer();
+                options.EnableTokenEntryValidation();
                 options.UseAspNetCore();
             });
     }
@@ -355,6 +359,7 @@ public sealed class IdentityBaseBuilder
 
             options.Events = new CookieAuthenticationEvents
             {
+                OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync,
                 OnRedirectToLogin = context =>
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -373,6 +378,8 @@ public sealed class IdentityBaseBuilder
             };
         });
 
+        AuthenticationBuilder.AddScheme<AuthenticationSchemeOptions, AccountBearerHandler>(
+            IdentityBaseAuthenticationSchemes.AccountBearer, _ => { });
         AuthenticationBuilder.AddPolicyScheme(
             IdentityBaseAuthenticationSchemes.Account,
             "Identity Base account authentication",
@@ -394,7 +401,13 @@ public sealed class IdentityBaseBuilder
             options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
         });
 
-        AuthenticationBuilder.AddCookie(IdentityConstants.TwoFactorRememberMeScheme);
+        AuthenticationBuilder.AddCookie(IdentityConstants.TwoFactorRememberMeScheme, options =>
+        {
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.Events.OnValidatePrincipal = SecurityStampValidator.ValidateAsync<ITwoFactorSecurityStampValidator>;
+        });
     }
 
     private void RegisterValidators()
@@ -420,6 +433,12 @@ public sealed class IdentityBaseBuilder
         Services.AddScoped<IAccountEmailService, AccountEmailService>();
         Services.TryAddScoped(typeof(INotificationContextPipeline<>), typeof(NotificationContextPipeline<>));
         Services.AddScoped<ExternalAuthenticationService>();
+        Services.AddOptions<AccountRequestLimitOptions>().Bind(Configuration.GetSection("AccountRequestLimits"))
+            .Validate(options => options.RequestsPerAddressPerMinute > 0 && options.RequestsPerInstancePerMinute > 0)
+            .ValidateOnStart();
+        Services.AddSingleton<AccountRequestLimit>();
+        Services.AddHttpContextAccessor();
+        Services.AddScoped<AdminMutationAudit>();
         Services.AddScoped<IAuditLogger, AuditLogger>();
         Services.AddOptions<LifecycleHookOptions>();
         Services.AddScoped<IUserLifecycleHookDispatcher, UserLifecycleHookDispatcher>();

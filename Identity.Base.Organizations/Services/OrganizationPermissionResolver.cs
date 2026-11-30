@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Identity.Base.Organizations.Data;
+using Identity.Base.Organizations.Options;
+using Microsoft.Extensions.Options;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Services;
 using Microsoft.EntityFrameworkCore;
@@ -18,12 +20,26 @@ public sealed class OrganizationPermissionResolver : IOrganizationPermissionReso
     private readonly IRoleAssignmentService _roleAssignmentService;
     private readonly ILogger<OrganizationPermissionResolver>? _logger;
 
+    private readonly OrganizationRoleOptions _options;
+
     public OrganizationPermissionResolver(
         OrganizationDbContext organizationDbContext,
         IRoleAssignmentService roleAssignmentService,
         ILogger<OrganizationPermissionResolver>? logger = null,
         IRoleDbContext? roleDbContext = null)
+        : this(organizationDbContext, roleAssignmentService, logger, roleDbContext,
+            Microsoft.Extensions.Options.Options.Create(new OrganizationRoleOptions()))
     {
+    }
+
+    public OrganizationPermissionResolver(
+        OrganizationDbContext organizationDbContext,
+        IRoleAssignmentService roleAssignmentService,
+        ILogger<OrganizationPermissionResolver>? logger,
+        IRoleDbContext? roleDbContext,
+        IOptions<OrganizationRoleOptions> options)
+    {
+        _options = options.Value;
         _organizationDbContext = organizationDbContext ?? throw new ArgumentNullException(nameof(organizationDbContext));
         _roleAssignmentService = roleAssignmentService ?? throw new ArgumentNullException(nameof(roleAssignmentService));
         _logger = logger;
@@ -140,6 +156,6 @@ public sealed class OrganizationPermissionResolver : IOrganizationPermissionReso
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return organizationPermissions;
+        return organizationPermissions.Where(_options.CanGrantPermission).ToArray();
     }
 }

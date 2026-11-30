@@ -86,6 +86,7 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.Roles
                         .HasColumnType("uuid");
 
                     b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -125,6 +126,22 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.Roles
                     b.ToTable("OrgSample_RolePermissions", (string)null);
                 });
 
+            modelBuilder.Entity("Identity.Base.Roles.Entities.ServicePrincipalRole", b =>
+                {
+                    b.Property<Guid>("ServicePrincipalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ServicePrincipalId", "RoleId");
+
+                    b.HasIndex("RoleId")
+                        .HasDatabaseName("IX_OrgSample_ServicePrincipalRoles_RoleId");
+
+                    b.ToTable("OrgSample_ServicePrincipalRoles", (string)null);
+                });
+
             modelBuilder.Entity("Identity.Base.Roles.Entities.UserRole", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -156,6 +173,17 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.Roles
                         .IsRequired();
 
                     b.Navigation("Permission");
+
+                    b.Navigation("Role");
+                });
+
+            modelBuilder.Entity("Identity.Base.Roles.Entities.ServicePrincipalRole", b =>
+                {
+                    b.HasOne("Identity.Base.Roles.Entities.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Role");
                 });

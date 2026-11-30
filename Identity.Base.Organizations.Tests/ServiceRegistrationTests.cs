@@ -8,11 +8,32 @@ using Identity.Base.Roles.Abstractions;
 using Identity.Base.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace Identity.Base.Organizations.Tests;
 
 public class ServiceRegistrationTests
 {
+    [Theory]
+    [InlineData("AssignablePermissions:0", " identity.ADMIN ")]
+    [InlineData("AssignablePermissions:0", "reports.read IDENTITY.ADMIN")]
+    [InlineData("DefaultRoles:0:Permissions:0", "Identity.Admin")]
+    public void OrganizationStartupRejectsReservedPermission(string optionPath, string value)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"Organizations:RoleOptions:{optionPath}"] = value
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
+        services.AddIdentityBaseOrganizations();
+        using var provider = services.BuildServiceProvider();
+
+        var exception = Should.Throw<OptionsValidationException>(() => provider.GetRequiredService<IStartupValidator>().Validate());
+        exception.Message.ShouldContain("identity.admin");
+    }
+
     [Fact]
     public void AddIdentityBaseOrganizations_AddsExpectedDescriptors()
     {

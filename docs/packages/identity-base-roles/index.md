@@ -33,6 +33,9 @@ await app.Services.SeedIdentityRolesAsync();
 
 `AddIdentityRoles` returns an `IdentityRolesBuilder` that lets you register the built-in `IdentityRolesDbContext` (by passing `configureDbContext` or via `builder.AddDbContext<T>()`), override the table prefix via `UseTablePrefix`, or point at an existing context implementing `IRoleDbContext`.
 
+The built-in EF InMemory context serializes changes to global roles and their assignments within the process. A role deletion and a new assignment cannot both succeed. Relational contexts enforce the same rule with a conditional database delete. The admin role-delete endpoint returns HTTP 409 for other non-relational role contexts because they do not supply this atomic operation.
+
+
 ## Configuration
 
 Two option sections drive the seed process:

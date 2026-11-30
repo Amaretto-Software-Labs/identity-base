@@ -63,6 +63,43 @@ public class DefaultUserRoleAssignmentListenerTests
     }
 
     [Fact]
+    public async Task RegistrationPreservesAssignedRoleIds_WhenRolesChangeDuringDefaultRoleSeeding()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var context = CreateContext(database);
+        var user = new ApplicationUser { Id = Guid.NewGuid() };
+        var originalRole = new Role { Name = "Existing" };
+        var concurrentRole = new Role { Name = "Concurrent" };
+        var defaultRole = new Role { Name = "StandardUser" };
+        context.Roles.AddRange(originalRole, concurrentRole);
+        context.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = originalRole.Id });
+        await context.SaveChangesAsync();
+
+        var seeder = new CallbackRoleSeeder(async token =>
+        {
+            using var writer = CreateContext(database);
+            var assignedRole = await writer.Roles.SingleAsync(role => role.Id == originalRole.Id, token);
+            assignedRole.Name = "Renamed";
+            writer.Roles.AddRange(new Role { Name = "Existing" }, defaultRole);
+            writer.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = concurrentRole.Id });
+            await writer.SaveChangesAsync(token);
+        });
+        var service = new RoleAssignmentService(context, NullLogger<RoleAssignmentService>.Instance, seeder);
+        var listener = new DefaultUserRoleAssignmentListener(service, CreateRoleOptions(" StandardUser ", "StandardUser"));
+
+        await listener.OnUserCreatedAsync(user);
+        await listener.OnUserCreatedAsync(user);
+
+        var finalRoleIds = await context.UserRoles.Where(grant => grant.UserId == user.Id).Select(grant => grant.RoleId).ToArrayAsync();
+        finalRoleIds.ShouldBe(new[] { originalRole.Id, concurrentRole.Id, defaultRole.Id }, ignoreOrder: true);
+    }
+
+    private sealed class CallbackRoleSeeder(Func<CancellationToken, Task> seed) : IRoleSeeder
+    {
+        public Task SeedAsync(CancellationToken cancellationToken = default) => seed(cancellationToken);
+    }
+
+    [Fact]
     public async Task DoesNothing_WhenNoDefaultRolesConfigured()
     {
         using var context = CreateContext(nameof(DoesNothing_WhenNoDefaultRolesConfigured));

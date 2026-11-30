@@ -39,3 +39,7 @@ Consumers opt in explicitly; no additional tables are created unless the package
 `ServicePrincipalRole` is deliberately parallel to `UserRole`: it shares the same
 role and permission catalog without changing user assignment APIs. Hosts upgrading
 to 0.9.x must generate a migration for the new `ServicePrincipalRoles` set.
+
+### Privileged OAuth scopes
+
+Hosts can map interactive OAuth scopes to required global user permissions under `Roles:RequiredGlobalPermissionByScope`. For example, mapping `identity.admin` to the permission `identity.admin` requires a current global role assignment at authorization, code exchange, and refresh. Organization role assignments cannot satisfy this check.

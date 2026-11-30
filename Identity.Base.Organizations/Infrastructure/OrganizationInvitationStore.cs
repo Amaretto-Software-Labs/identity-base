@@ -153,6 +153,41 @@ public sealed class OrganizationInvitationStore : IOrganizationInvitationStore
         return MapToRecord(entity);
     }
 
+    public async Task<bool> TryConsumeAsync(Guid code, Func<CancellationToken, Task> onConsumed, CancellationToken cancellationToken = default)
+    {
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = _dbContext.Database.IsRelational()
+                ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
+                : null;
+            var entity = await _dbContext.Set<OrganizationInvitationEntity>()
+                .FirstOrDefaultAsync(invitation => invitation.Code == code, cancellationToken);
+            if (entity is null || entity.UsedAtUtc is not null || entity.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+            {
+                return false;
+            }
+
+            _dbContext.Remove(entity);
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException exception) when (exception.Entries.All(entry => entry.Entity == entity))
+            {
+                _dbContext.Entry(entity).State = EntityState.Detached;
+                return false;
+            }
+
+            await onConsumed(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+            return true;
+        });
+    }
+
     public async Task RemoveAsync(Guid code, CancellationToken cancellationToken = default)
     {
         await RemoveInternalAsync(code, cancellationToken).ConfigureAwait(false);

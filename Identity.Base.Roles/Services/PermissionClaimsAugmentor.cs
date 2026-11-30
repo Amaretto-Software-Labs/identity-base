@@ -27,6 +27,8 @@ public sealed class PermissionClaimsAugmentor : IClaimsPrincipalAugmentor
         _claimFormatter = claimFormatter;
     }
 
+    public IReadOnlyCollection<string> RecomputedClaimTypes { get; } = [RoleClaimTypes.Permissions];
+
     public async Task AugmentAsync(ApplicationUser user, ClaimsPrincipal principal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);

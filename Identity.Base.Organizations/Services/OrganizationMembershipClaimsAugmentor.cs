@@ -23,6 +23,8 @@ public sealed class OrganizationMembershipClaimsAugmentor : IClaimsPrincipalAugm
         _organizationDbContext = organizationDbContext ?? throw new ArgumentNullException(nameof(organizationDbContext));
     }
 
+    public IReadOnlyCollection<string> RecomputedClaimTypes { get; } = [OrganizationClaimTypes.OrganizationMemberships];
+
     public async Task AugmentAsync(ApplicationUser user, ClaimsPrincipal principal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);

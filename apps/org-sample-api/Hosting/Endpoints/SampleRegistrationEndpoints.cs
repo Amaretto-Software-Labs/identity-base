@@ -1,3 +1,4 @@
+using Identity.Base.Features.Security;
 using System;
 using System.Collections.Generic;
 using System.Security.Claims;
@@ -30,9 +31,10 @@ internal static class SampleRegistrationEndpoints
         ArgumentNullException.ThrowIfNull(group);
 
         group.MapPost("/invitations/register", HandleInvitationRegistrationAsync)
+            .LimitAccountRequests()
             .AllowAnonymous()
             .WithName("RegisterWithInvitation")
-            .WithSummary("Registers a new user through an invitation and assigns organization membership.")
+            .WithSummary("Sends email confirmation and password setup links to the invitee.")
             .Produces(StatusCodes.Status202Accepted)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status404NotFound);
@@ -109,7 +111,7 @@ internal static class SampleRegistrationEndpoints
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
         }
 
-        var createResult = await userManager.CreateAsync(user, request.Password).ConfigureAwait(false);
+        var createResult = await userManager.CreateAsync(user).ConfigureAwait(false);
         if (!createResult.Succeeded)
         {
             return Results.ValidationProblem(createResult.ToDictionary());
@@ -120,6 +122,7 @@ internal static class SampleRegistrationEndpoints
         try
         {
             await accountEmailService.SendConfirmationEmailAsync(user, cancellationToken).ConfigureAwait(false);
+            await accountEmailService.SendPasswordResetEmailAsync(user, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -128,20 +131,6 @@ internal static class SampleRegistrationEndpoints
         }
 
         await lifecycleDispatcher.NotifyUserRegisteredAsync(lifecycleContext, cancellationToken);
-
-        try
-        {
-            var acceptance = await invitationService.AcceptAsync(invitation.Code, user, cancellationToken).ConfigureAwait(false);
-            if (acceptance is null)
-            {
-                return Results.Problem("Invitation could not be processed.", statusCode: StatusCodes.Status409Conflict);
-            }
-        }
-        catch (InvalidOperationException exception)
-        {
-            logger.LogError(exception, "Failed to apply invitation {InvitationCode} for {Email}", invitation.Code, logSanitizer.RedactEmail(user.Email));
-            return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
-        }
 
         var correlationId = Guid.NewGuid().ToString("N");
         return Results.Accepted($"/auth/register/{correlationId}", new { correlationId });

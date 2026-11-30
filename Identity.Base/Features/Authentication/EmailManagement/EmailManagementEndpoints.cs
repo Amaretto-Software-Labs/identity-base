@@ -1,3 +1,4 @@
+using Identity.Base.Features.Security;
 using System;
 using System.Text;
 using FluentValidation;
@@ -26,12 +27,14 @@ public static class EmailManagementEndpoints
             .WithTags("Authentication");
 
         group.MapPost("/resend-confirmation", ResendConfirmationEmailAsync)
+            .LimitAccountRequests()
             .WithName("ResendConfirmationEmail")
             .WithSummary("Resends the confirmation email when the account is not yet confirmed.")
             .Produces(StatusCodes.Status202Accepted)
             .WithTags("Authentication");
 
         group.MapPost("/forgot-password", ForgotPasswordAsync)
+            .LimitAccountRequests()
             .WithName("ForgotPassword")
             .WithSummary("Generates a password reset token and sends the reset email if the account exists.")
             .Produces(StatusCodes.Status202Accepted)

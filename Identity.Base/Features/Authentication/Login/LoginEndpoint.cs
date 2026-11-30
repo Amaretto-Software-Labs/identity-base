@@ -1,3 +1,4 @@
+using Identity.Base.Features.Security;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,6 +20,7 @@ public static class LoginEndpoint
     public static RouteGroupBuilder MapLoginEndpoint(this RouteGroupBuilder group)
     {
         group.MapPost("/login", HandleAsync)
+            .LimitAccountRequests()
             .WithName("Login")
             .WithSummary("Authenticates a user and establishes an Identity cookie for subsequent authorization flows.")
             .Produces(StatusCodes.Status200OK)

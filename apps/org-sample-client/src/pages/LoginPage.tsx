@@ -1,20 +1,18 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { useLogin, useIdentityContext } from '@identity-base/react-client'
-import { useOrganizations } from '@identity-base/react-organizations'
+import { useLogin, useAuthorization } from '@identity-base/react-client'
+import MfaChallengeForm from './MfaChallengeForm'
 
 export default function LoginPage() {
-  const navigate = useNavigate()
-  const { authManager } = useIdentityContext()
-  const { reloadMemberships } = useOrganizations()
+  const [methods, setMethods] = useState<string[] | null>(null)
+  const authorization = useAuthorization()
   const { login, isLoading, error } = useLogin({
     onSuccess: async (response) => {
       if (response.requiresTwoFactor) {
-        await reloadMemberships().catch(() => undefined)
-        navigate('/dashboard', { replace: true })
+        setPassword('')
+        setMethods(response.methods?.length ? response.methods : ['authenticator', 'recovery'])
       } else {
-        authManager.startAuthorization()
+        await authorization.startAuthorization()
       }
     },
   })
@@ -26,6 +24,8 @@ export default function LoginPage() {
     event.preventDefault()
     await login({ email, password })
   }
+
+  if (methods) return <MfaChallengeForm methods={methods} />
 
   return (
     <div className="mx-auto max-w-md space-y-6">
@@ -49,7 +49,7 @@ export default function LoginPage() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-            disabled={isLoading}
+            disabled={isLoading || authorization.isLoading}
           />
         </div>
 
@@ -65,15 +65,15 @@ export default function LoginPage() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-            disabled={isLoading}
+            disabled={isLoading || authorization.isLoading}
           />
         </div>
 
-        {error && <p className="text-sm text-red-600">{error.message}</p>}
+        {(error || authorization.error) && <p role="alert" className="text-sm text-red-600">{(error ?? authorization.error).message}</p>}
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || authorization.isLoading}
           className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-70"
         >
           {isLoading ? 'Signing in…' : 'Sign in'}
