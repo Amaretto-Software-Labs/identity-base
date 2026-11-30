@@ -37,7 +37,9 @@ app.Run();
 
 Production requests must reach the pipeline with an HTTPS scheme. For TLS termination at a proxy, configure ASP.NET Core `ForwardedHeadersOptions` to process `X-Forwarded-Proto` from the specific trusted proxy addresses or networks. The pipeline rejects cleartext requests except the health check. Browser account routes that support bearer and cookie authentication can select `IdentityBaseAuthenticationSchemes.Account`. User bearer tokens for these routes require the `identity.api` scope and audience.
 
-Seeded OAuth applications default to explicit user consent. Set an application's `ConsentType` to `implicit` only for a trusted first-party client. A request with `prompt=consent` requires the user to approve the requested scopes.
+Seeded OAuth applications default to explicit consent. After sign-in and MFA, the authorization endpoint asks the user to approve an app’s requested scopes. Identity.Base remembers that approval for the user and client. After upgrading, existing users see the screen on their next authorization if they have no matching grant. Additional scopes or a revoked grant require fresh approval.
+
+For a trusted first-party client that should skip the usual prompt, set `ConsentType` to `implicit` on its entry in `OpenIddict.Applications` and restart the host. An explicit `prompt=consent` still requests approval. With `prompt=none`, the endpoint returns `consent_required` when interaction would be necessary.
 
 Anonymous account and email endpoints apply per-address and per-instance limits. Configure `AccountRequestLimits:RequestsPerAddressPerMinute` and `AccountRequestLimits:RequestsPerInstancePerMinute` for the host's capacity. Configure trusted forwarded client addresses when deploying behind a proxy.
 

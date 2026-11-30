@@ -11,6 +11,7 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.Organizations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"");
             migrationBuilder.CreateTable(
                 name: "OrgSample_OrganizationInvitations",
                 columns: table => new

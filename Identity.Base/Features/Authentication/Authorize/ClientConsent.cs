@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
 using OpenIddict.Server.AspNetCore;
+using static OpenIddict.Server.OpenIddictServerEvents;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 using static OpenIddict.Server.AspNetCore.OpenIddictServerAspNetCoreConstants;
 
@@ -95,7 +97,17 @@ internal static class ClientConsent
     private static IResult Render(HttpContext context, OpenIddictRequest request, Dictionary<string, string> parameters, string ticket)
     {
         context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+        // Browsers apply form-action to the authorization response redirect as well as the form POST.
+        var validation = context.Features.Get<OpenIddictServerAspNetCoreFeature>()?.Transaction
+            ?.GetProperty<ValidateAuthorizationRequestContext>(typeof(ValidateAuthorizationRequestContext).FullName!);
+        var formAction = "'self'";
+        if (Uri.TryCreate(validation?.RedirectUri, UriKind.Absolute, out var callback))
+        {
+            var destination = callback.Host.Length == 0 ? callback.Scheme + ":" :
+                callback.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
+            formAction += " " + destination;
+        }
+        context.Response.Headers.ContentSecurityPolicy = $"default-src 'none'; frame-ancestors 'none'; form-action {formAction}; base-uri 'none'";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
         var html = new StringBuilder("<!doctype html><html lang='en'><meta charset='utf-8'><title>Authorize application</title><h1>Authorize application</h1><p>");
         html.Append(WebUtility.HtmlEncode(request.ClientId)).Append(" requests access to the following scopes.</p><ul>");

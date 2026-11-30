@@ -12,16 +12,17 @@ Companion SPA for `apps/org-sample-api`. This React + Vite application demonstra
 ## Getting Started
 ```bash
 cd apps/org-sample-client
+dotnet dev-certs https --trust
 npm install
 npm run dev
 ```
 
-The dev server listens on `http://localhost:5173` by default (override with `PORT`). Configure the base URL and OpenIddict client via Vite env variables (`.env.local`):
+The dev server listens on `https://localhost:5173` by default (override with `PORT`). Configure the base URL and OpenIddict client via Vite env variables (`.env.local`):
 
 ```bash
 VITE_API_BASE=https://localhost:8182
 VITE_CLIENT_ID=org-sample-client
-VITE_AUTHORIZE_REDIRECT=http://localhost:5173/auth/callback
+VITE_AUTHORIZE_REDIRECT=https://localhost:5173/auth/callback
 VITE_AUTHORIZE_SCOPE=openid profile email offline_access identity.api
 ```
 

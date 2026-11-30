@@ -5,6 +5,7 @@ React sample app for exercising Identity Base authentication flows against an Id
 ## Run
 
 ```bash
+dotnet dev-certs https --trust
 npm install
 npm run dev
 ```

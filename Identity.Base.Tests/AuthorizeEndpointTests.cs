@@ -103,10 +103,12 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         response.Headers.WwwAuthenticate.ToString().ShouldContain("login_required");
     }
 
-    [Fact]
-    public async Task Authorize_WhenPromptConsentAndUserAuthenticated_RequiresConsentBeforeIssuingCode()
+    [Theory]
+    [InlineData("allow")]
+    [InlineData("deny")]
+    public async Task Authorize_WhenPromptConsentAndUserAuthenticated_ReturnsDecisionToRegisteredCallback(string decision)
     {
-        const string email = "authorize-consent@example.com";
+        var email = $"authorize-consent-{decision}@example.com";
         const string password = "StrongPass!2345";
         await SeedUserAsync(email, password, confirmEmail: true);
 
@@ -131,13 +133,15 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         using var prompt = await client.GetAsync(authorizeUrl);
         prompt.StatusCode.ShouldBe(HttpStatusCode.OK);
         prompt.Headers.Location.ShouldBeNull();
+        prompt.Headers.GetValues("Content-Security-Policy").Single().ShouldBe(
+            "default-src 'none'; frame-ancestors 'none'; form-action 'self' https://localhost:3000; base-uri 'none'");
         var html = await prompt.Content.ReadAsStringAsync();
         var consentTicket = System.Text.RegularExpressions.Regex.Match(html,
             "name='identity_consent_ticket' value='([^']+)'").Groups[1].Value;
         consentTicket.ShouldNotBeNullOrEmpty();
         var submitted = QueryHelpers.ParseQuery(new Uri(client.BaseAddress!, authorizeUrl).Query)
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
-        submitted["identity_consent_decision"] = "allow";
+        submitted["identity_consent_decision"] = decision;
         submitted["identity_consent_ticket"] = WebUtility.HtmlDecode(consentTicket);
         using var response = await client.PostAsync("/connect/authorize", new FormUrlEncodedContent(submitted));
         response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
@@ -146,8 +150,17 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         var location = response.Headers.Location!;
         var callbackQuery = QueryHelpers.ParseQuery(location.Query);
 
-        callbackQuery.ShouldContainKey(OpenIddictConstants.Parameters.Code);
+        location.GetLeftPart(UriPartial.Path).ShouldBe(redirectUri);
         callbackQuery[OpenIddictConstants.Parameters.State].ToString().ShouldBe(state);
+        if (decision == "deny")
+        {
+            callbackQuery[OpenIddictConstants.Parameters.Error].ToString().ShouldBe(OpenIddictConstants.Errors.AccessDenied);
+            callbackQuery.ContainsKey(OpenIddictConstants.Parameters.Code).ShouldBeFalse();
+        }
+        else
+        {
+            callbackQuery.ShouldContainKey(OpenIddictConstants.Parameters.Code);
+        }
     }
 
     [Fact]
