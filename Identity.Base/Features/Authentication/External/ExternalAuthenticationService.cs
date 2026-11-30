@@ -345,11 +345,6 @@ internal sealed class ExternalAuthenticationService
             return await HandleSignInFailureAsync(httpContext, returnUrl, Microsoft.AspNetCore.Identity.SignInResult.LockedOut);
         }
 
-        if (existingByEmail is not null && !await _signInManager.CanSignInAsync(existingByEmail))
-        {
-            return await HandleSignInFailureAsync(httpContext, returnUrl, Microsoft.AspNetCore.Identity.SignInResult.NotAllowed);
-        }
-
         if (existingByEmail is null
             && (string.IsNullOrWhiteSpace(externalEmail) || !IsExternalEmailVerified(info.Principal)))
         {
@@ -414,6 +409,11 @@ internal sealed class ExternalAuthenticationService
                 "Email confirmation is required before signing in.",
                 requiresTwoFactor: false,
                 methods: null);
+        }
+
+        if (!await _signInManager.CanSignInAsync(user))
+        {
+            return await HandleSignInFailureAsync(httpContext, returnUrl, Microsoft.AspNetCore.Identity.SignInResult.NotAllowed);
         }
 
         var addLoginResult = await _userManager.AddLoginAsync(user, info);
