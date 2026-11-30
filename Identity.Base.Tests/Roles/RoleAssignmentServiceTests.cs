@@ -62,7 +62,7 @@ public class RoleAssignmentServiceTests
         var service = new RoleAssignmentService(context, NullLogger<RoleAssignmentService>.Instance);
         var applied = await service.TryAssignRolesAsync(userId, [requested.Name], async (changed, token) =>
         {
-            changed.Order().ShouldBe(new[] { previous.Name, requested.Name }.Order());
+            changed.Order().ShouldBe(new[] { previous.Id, requested.Id }.Order());
             using var otherContext = CreateContext(database);
             otherContext.UserRoles.Add(new UserRole { UserId = userId, RoleId = concurrent.Id });
             await otherContext.SaveChangesAsync(token);

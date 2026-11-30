@@ -13,16 +13,6 @@ public sealed class GlobalRoleDelegation(
     IRoleDbContext db,
     IOptions<RoleConfigurationOptions> options)
 {
-    public Task<bool> CanDelegateByNameAsync(ClaimsPrincipal caller, string requiredPermission,
-        IReadOnlyCollection<string> roleNames, CancellationToken cancellationToken) =>
-        CanDelegateAsync(caller, requiredPermission, db.Roles.Where(role => roleNames.Contains(role.Name)),
-            roleNames.Count, cancellationToken);
-
-    public Task<bool> CanDelegateByIdAsync(ClaimsPrincipal caller, string requiredPermission,
-        IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken) =>
-        CanDelegateAsync(caller, requiredPermission, db.Roles.Where(role => roleIds.Contains(role.Id)),
-            roleIds.Count, cancellationToken);
-
     public async Task<bool> CanManageDefinitionAsync(ClaimsPrincipal caller, Role? role, string? desiredName,
         IEnumerable<string> changedPermissions, CancellationToken cancellationToken)
     {
@@ -43,8 +33,8 @@ public sealed class GlobalRoleDelegation(
         return changedPermissions.All(actor.Permissions.Contains);
     }
 
-    private async Task<bool> CanDelegateAsync(ClaimsPrincipal caller, string requiredPermission,
-        IQueryable<Role> roles, int requestedCount, CancellationToken cancellationToken)
+    public async Task<bool> CanDelegateByIdAsync(ClaimsPrincipal caller, string requiredPermission,
+        IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken)
     {
         var actor = await GetActorAsync(caller, requiredPermission, cancellationToken);
         if (actor is null)
@@ -52,14 +42,14 @@ public sealed class GlobalRoleDelegation(
             return false;
         }
 
-        var requested = await roles.Select(role => new { role.Id, role.Name }).ToListAsync(cancellationToken);
-        if (requested.Count != requestedCount || requested.Any(role => IsProtected(role.Name) && !actor.RoleIds.Contains(role.Id)))
+        var requested = await db.Roles.Where(role => roleIds.Contains(role.Id))
+            .Select(role => new { role.Id, role.Name }).ToListAsync(cancellationToken);
+        if (requested.Count != roleIds.Count || requested.Any(role => IsProtected(role.Name) && !actor.RoleIds.Contains(role.Id)))
         {
             return false;
         }
 
-        var ids = requested.Select(role => role.Id).ToArray();
-        var permissions = await db.RolePermissions.Where(grant => ids.Contains(grant.RoleId))
+        var permissions = await db.RolePermissions.Where(grant => roleIds.Contains(grant.RoleId))
             .Select(grant => grant.Permission.Name).Distinct().ToListAsync(cancellationToken);
         return permissions.All(actor.Permissions.Contains);
     }

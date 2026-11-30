@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Security.Claims;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
@@ -431,20 +433,9 @@ internal static class AdminRoleEndpoints
             return Results.Forbid();
         }
 
-        if (await roleDbContext.UserRoles.AnyAsync(item => item.RoleId == role.Id, cancellationToken)
-            || await roleDbContext.ServicePrincipalRoles.AnyAsync(item => item.RoleId == role.Id, cancellationToken))
+        if (!await TryDeleteUnusedRoleAsync(roleDbContext, role, cancellationToken))
         {
-            return Results.Problem("Role is assigned and cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
-        }
-
-        roleDbContext.Roles.Remove(role);
-        try
-        {
-            await roleDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return Results.Problem("Role was modified by another process.", statusCode: StatusCodes.Status409Conflict);
+            return Results.Problem("Role was modified or assigned and cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
         }
 
         await auditLogger.LogAnonymousAsync(
@@ -453,6 +444,46 @@ internal static class AdminRoleEndpoints
             cancellationToken).ConfigureAwait(false);
 
         return Results.NoContent();
+    }
+
+    private static async Task<bool> TryDeleteUnusedRoleAsync(IRoleDbContext db, Role role, CancellationToken cancellationToken)
+    {
+        var unusedVersion = db.Roles.Where(candidate => candidate.Id == role.Id
+            && candidate.ConcurrencyStamp == role.ConcurrencyStamp && !candidate.IsSystemRole
+            && !db.UserRoles.Any(assignment => assignment.RoleId == candidate.Id)
+            && !db.ServicePrincipalRoles.Any(assignment => assignment.RoleId == candidate.Id));
+
+        if (db.Database.IsRelational())
+        {
+            try
+            {
+                return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                    var removed = await unusedVersion.ExecuteDeleteAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return removed == 1;
+                });
+            }
+            catch (DbException)
+            {
+                // A concurrent FK insert may abort the transaction instead of producing a zero row count.
+                if (await unusedVersion.AnyAsync(cancellationToken)) throw;
+                return false;
+            }
+        }
+
+        if (!await unusedVersion.AnyAsync(cancellationToken)) return false;
+        db.Roles.Remove(role);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
     }
 
     private static void ValidateRoleName(string? name, Dictionary<string, string[]> errors)

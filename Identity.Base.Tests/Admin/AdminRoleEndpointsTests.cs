@@ -22,7 +22,7 @@ using OpenIddict.Abstractions;
 namespace Identity.Base.Tests.Admin;
 
 [Collection("AdminEndpoints")]
-public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
+public partial class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
 {
     private readonly IdentityApiFactory _factory;
 
@@ -456,9 +456,9 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
         return (detail!.Id, roleName, detail.ConcurrencyStamp, token);
     }
 
-    private async Task<(Guid UserId, string AccessToken)> CreateAdminUserAndTokenAsync(string email, string password)
+    private async Task<(Guid UserId, string AccessToken)> CreateAdminUserAndTokenAsync(string email, string password, WebApplicationFactory<Program>? host = null)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = (host ?? _factory).Services.CreateScope();
         await scope.ServiceProvider.SeedIdentityRolesAsync();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var roleAssignment = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
@@ -484,15 +484,15 @@ public class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
             await roleAssignment.AssignRolesAsync(existing.Id, new[] { "IdentityAdmin" });
         }
 
-        var accessToken = await _factory.CreateAccessTokenAsync(email, password, scope: "openid profile email identity.api identity.admin");
+        var accessToken = await _factory.CreateAccessTokenAsync(email, password, factory: host, scope: "openid profile email identity.api identity.admin");
         accessToken.ShouldNotBeNullOrWhiteSpace();
 
         return (existing!.Id, accessToken);
     }
 
-    private HttpClient CreateAuthorizedClient(string token)
+    private HttpClient CreateAuthorizedClient(string token, WebApplicationFactory<Program>? host = null)
     {
-        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        var client = (host ?? _factory).CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://localhost"),
             HandleCookies = false

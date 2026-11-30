@@ -83,7 +83,7 @@ Disabling a principal revokes all credentials and OpenIddict token entries. Rest
 - `POST /admin/users/{id}/lock` / `unlock` — mutate lockout state (`users.lock`).
 - `POST /admin/users/{id}/force-password-reset` — send reset email (`users.reset-password`).
 - `POST /admin/users/{id}/mfa/reset` — clear MFA enrollment (`users.reset-mfa`).
-- `PUT /admin/users/{id}/roles` replaces global role assignments. The caller needs `users.manage-roles` and every permission in each role they add or remove. Keep other assigned roles in the submitted list to preserve them. Adding or removing a configured default admin role also requires the caller to hold that role. Hosts with a custom `IRoleAssignmentService` must implement `TryAssignRolesAsync` and apply only the role changes its callback approves.
+- `PUT /admin/users/{id}/roles` replaces global role assignments. The caller needs `users.manage-roles` and every permission in each role they add or remove. Keep other assigned roles in the submitted list to preserve them. Adding or removing a configured default admin role also requires the caller to hold that role. Hosts with a custom `IRoleAssignmentService` must implement `TryAssignRolesAsync` and apply only the immutable role IDs its callback approves. Registration uses `AddRolesAsync` to append configured defaults while preserving existing grants.
 - `DELETE /admin/users/{id}` — soft delete (`users.delete`).
 - `POST /admin/users/{id}/restore` — restore (`users.delete`).
 - `GET /admin/roles` — list roles (`roles.read`).

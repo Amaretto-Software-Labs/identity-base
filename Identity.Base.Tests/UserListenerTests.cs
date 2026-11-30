@@ -12,6 +12,9 @@ using System.Threading.Tasks;
 using Identity.Base.Abstractions;
 using Identity.Base.Identity;
 using Identity.Base.Roles.Services;
+using Identity.Base.Roles.Entities;
+using Identity.Base.Roles.Abstractions;
+using Microsoft.EntityFrameworkCore;
 using Identity.Base.Roles.Configuration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -317,6 +320,73 @@ public class UserListenerTests : IClassFixture<IdentityApiFactory>
 
         var listener = factory.Services.GetRequiredService<AdminLifecycleListener>();
         listener.RolesUpdated.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task AdminRoleAssignments_KeepApprovedIdsAcrossLifecycleHooks(bool create, bool changeAuthority)
+    {
+        var targetEmail = $"{Guid.NewGuid():N}@example.com";
+        var role = new Role { Name = $"Custom-{Guid.NewGuid():N}" };
+        var requestedName = role.Name;
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddScoped<IUserLifecycleListener>(provider => new RoleChangeListener(targetEmail, async token =>
+            {
+                using var scope = provider.CreateScope();
+                var store = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+                var current = await store.Roles.SingleAsync(item => item.Id == role.Id, token);
+                current.Name += "-renamed";
+                store.Roles.Add(new Role { Name = requestedName });
+                if (changeAuthority)
+                {
+                    var grant = await store.Permissions.SingleAsync(item => item.Name == "user.organizations.members.manage", token);
+                    store.RolePermissions.Add(new RolePermission { RoleId = current.Id, PermissionId = grant.Id });
+                }
+                await store.SaveChangesAsync(token);
+            }))));
+        var (_, token) = await CreateAdminUserAndTokenAsync(factory, $"{Guid.NewGuid():N}@example.com", "AdminPass!2345", true);
+        using var testScope = factory.Services.CreateScope();
+        var db = testScope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        db.Roles.Add(role);
+        await db.SaveChangesAsync();
+        var userManager = testScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var targetId = create ? Guid.Empty : await SeedUserAsync(factory, targetEmail, "UserPass!2345");
+        using var client = CreateAuthorizedClient(factory, token);
+        using var response = create
+            ? await client.PostAsJsonAsync("/admin/users", new { Email = targetEmail, Roles = new[] { requestedName } })
+            : await client.PutAsJsonAsync($"/admin/users/{targetId:D}/roles", new { Roles = new[] { requestedName } });
+
+        var target = await userManager.FindByEmailAsync(targetEmail);
+        if (changeAuthority)
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            if (create) target.ShouldBeNull();
+            (await db.UserRoles.AnyAsync(item => item.UserId == targetId && item.RoleId == role.Id)).ShouldBeFalse();
+            return;
+        }
+        response.StatusCode.ShouldBe(create ? HttpStatusCode.Created : HttpStatusCode.NoContent);
+        var assigned = await db.UserRoles.Where(item => item.UserId == target!.Id).Select(item => item.RoleId).ToListAsync();
+        assigned.ShouldContain(role.Id);
+        var replacement = await db.Roles.AsNoTracking().SingleAsync(item => item.Name == requestedName);
+        assigned.ShouldNotContain(replacement.Id);
+    }
+
+    private sealed class RoleChangeListener(string email, Func<CancellationToken, Task> change) : IUserLifecycleListener
+    {
+        public ValueTask<LifecycleHookResult> BeforeUserRegisteredAsync(UserLifecycleContext context, CancellationToken token)
+            => ApplyAsync(context, token);
+
+        public ValueTask<LifecycleHookResult> BeforeUserRolesUpdatedAsync(UserLifecycleContext context, CancellationToken token)
+            => ApplyAsync(context, token);
+
+        private async ValueTask<LifecycleHookResult> ApplyAsync(UserLifecycleContext context, CancellationToken token)
+        {
+            if (context.User.Email == email) await change(token);
+            return LifecycleHookResult.Continue();
+        }
     }
 
     [Fact]

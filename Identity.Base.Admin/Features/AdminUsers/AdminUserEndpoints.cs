@@ -490,13 +490,9 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         var normalizedRoles = NormalizeRoleNames(request.Roles);
 
-        if (normalizedRoles.Count > 0 && !await delegation.CanDelegateByNameAsync(principal, "users.manage-roles", normalizedRoles, cancellationToken))
-        {
-            return Results.Forbid();
-        }
-
         var user = new ApplicationUser
         {
+            Id = Guid.NewGuid(),
             Email = normalizedEmail,
             UserName = normalizedEmail,
             EmailConfirmed = request.EmailConfirmed,
@@ -519,33 +515,39 @@ namespace Identity.Base.Admin.Features.AdminUsers;
                 ["AdminCreated"] = true
             });
 
+        IdentityResult? createResult = null;
+        async Task<bool> CreateAccountAsync(CancellationToken token, IReadOnlyCollection<Guid>? roleIds = null)
+        {
+            if (roleIds is not null && !await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", roleIds, token))
+            {
+                return false;
+            }
+            await lifecycleDispatcher.EnsureCanRegisterAsync(lifecycleContext, token);
+            // A host hook can change role definitions or revoke the caller's authority.
+            if (roleIds is not null && !await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", roleIds, token))
+            {
+                return false;
+            }
+            createResult = string.IsNullOrWhiteSpace(request.Password)
+                ? await userManager.CreateAsync(user)
+                : await userManager.CreateAsync(user, request.Password);
+            return createResult.Succeeded;
+        }
+
         try
         {
-            await lifecycleDispatcher.EnsureCanRegisterAsync(lifecycleContext, cancellationToken);
+            var created = normalizedRoles.Count == 0
+                ? await CreateAccountAsync(cancellationToken)
+                : await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles,
+                    (roleIds, token) => CreateAccountAsync(token, roleIds), cancellationToken);
+            if (!created)
+            {
+                return createResult is { Succeeded: false } ? Results.ValidationProblem(createResult.ToDictionary()) : Results.Forbid();
+            }
         }
         catch (LifecycleHookRejectedException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
-        }
-
-        IdentityResult createResult;
-        if (!string.IsNullOrWhiteSpace(request.Password))
-        {
-            createResult = await userManager.CreateAsync(user, request.Password);
-        }
-        else
-        {
-            createResult = await userManager.CreateAsync(user);
-        }
-
-        if (!createResult.Succeeded)
-        {
-            return Results.ValidationProblem(createResult.ToDictionary());
-        }
-
-        if (normalizedRoles.Count > 0)
-        {
-            await roleAssignmentService.AssignRolesAsync(user.Id, normalizedRoles, cancellationToken).ConfigureAwait(false);
         }
 
         if (request.SendConfirmationEmail && !user.EmailConfirmed)
@@ -1022,15 +1024,15 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         try
         {
-            var applied = await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles, async (changedRoles, token) =>
+            var applied = await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles, async (changedRoleIds, token) =>
             {
-                if (!await delegation.CanDelegateByNameAsync(principal, "users.manage-roles", changedRoles, token))
+                if (!await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", changedRoleIds, token))
                 {
                     return false;
                 }
 
                 await lifecycleDispatcher.EnsureCanUpdateRolesAsync(lifecycleContext, token);
-                return true;
+                return await delegation.CanDelegateByIdAsync(principal, "users.manage-roles", changedRoleIds, token);
             }, cancellationToken);
             if (!applied)
             {
