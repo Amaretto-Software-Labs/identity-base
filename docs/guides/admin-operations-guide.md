@@ -44,6 +44,7 @@ This guide walks operators through enabling and using the Identity Base admin su
 - **CRUD:** create, edit, or delete roles (system roles cannot be deleted or renamed).
 - **List Options:** `GET /admin/roles` supports the same `page`/`pageSize` pattern plus `search`, `isSystemRole`, and `sort` (`name[:desc]`, `userCount[:asc|:desc]`).
 - **Permissions:** select from the catalog defined in configuration. The admin UI can paste an existing permission ID that is not visible in the current page, but it does not create new catalog entries. For new permission IDs, prefer lowercase letters, digits, periods, hyphens, or underscores, and avoid spaces. `GET /admin/permissions` mirrors the paging API (`page`, `pageSize`, `search`, `sort=name|roleCount`) for large catalogs.
+- Role editors need a current `roles.manage` grant and each permission they add or remove. Renaming or deleting a role requires authority over its full permission set. Editing a configured default admin role also requires the editor to hold that role. The API reserves configured default admin names for their original roles.
 - **Usage Count:** each role entry shows how many users are assigned, preventing accidental removal of in-use roles.
 
 ### 4.3 Service Principals (`/admin/service-principals`)
@@ -58,8 +59,8 @@ Grant only the permissions each operator needs:
 | `service-principals.create` | Create a principal and receive its generated immutable client ID. |
 | `service-principals.update` | Change display names using optimistic concurrency. |
 | `service-principals.disable` | Disable or restore a principal. |
-| `service-principals.manage-roles` | Replace global RBAC role assignments. |
-| `service-principals.manage-credentials` | Issue, revoke, and revoke-all credentials. |
+| `service-principals.manage-roles` | Add or remove global roles whose permissions the operator holds. Changing a configured default admin role also requires the operator to hold that role. |
+| `service-principals.manage-credentials` | Issue credentials for principals whose assigned roles the operator can delegate. Revoke a credential or all credentials for a principal. |
 
 Recommended provisioning and rotation workflow:
 

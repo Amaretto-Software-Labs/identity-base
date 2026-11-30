@@ -182,7 +182,6 @@ public sealed class OrganizationInvitationService
 
         var wasExistingUser = user.CreatedAt <= invitation.CreatedAtUtc;
 
-        var membership = await _membershipService.GetMembershipAsync(invitation.OrganizationId, user.Id, cancellationToken).ConfigureAwait(false);
         var roleIds = invitation.RoleIds ?? Array.Empty<Guid>();
 
         var acceptanceContext = new OrganizationLifecycleContext(
@@ -196,43 +195,30 @@ public sealed class OrganizationInvitationService
 
         await _lifecycleDispatcher.EnsureCanAcceptInvitationAsync(acceptanceContext, cancellationToken).ConfigureAwait(false);
 
+        var wasExistingMember = false;
         var consumed = await _store.TryConsumeAsync(code, async token =>
         {
+            var membership = await _membershipService.GetMembershipAsync(organization.Id, user.Id, token).ConfigureAwait(false);
+            wasExistingMember = membership is not null;
             if (membership is null)
             {
                 await _membershipService.AddMemberAsync(new OrganizationMembershipRequest
                 {
-                    OrganizationId = invitation.OrganizationId,
+                    OrganizationId = organization.Id,
                     UserId = user.Id,
                     TenantId = organization.TenantId,
                     RoleIds = roleIds
                 }, token).ConfigureAwait(false);
             }
-            else
+            else if (roleIds.Length > 0)
             {
-                var mergedRoleIds = membership.RoleAssignments
-                    .Select(assignment => assignment.RoleId)
-                    .Where(id => id != Guid.Empty)
-                    .Union(roleIds)
-                    .Distinct()
-                    .ToArray();
-
-                if (mergedRoleIds.Any())
-                {
-                    await _membershipService.UpdateMembershipAsync(new OrganizationMembershipUpdateRequest
-                    {
-                        OrganizationId = invitation.OrganizationId,
-                        UserId = user.Id,
-                        RoleIds = mergedRoleIds
-                    }, token).ConfigureAwait(false);
-                }
+                await _membershipService.AddRolesAsync(organization.Id, user.Id, roleIds, token).ConfigureAwait(false);
             }
         }, cancellationToken);
         if (!consumed)
         {
             return null;
         }
-
 
         _logger.LogInformation(
             "User {UserId} accepted invitation for organization {OrganizationId}.",
@@ -247,7 +233,7 @@ public sealed class OrganizationInvitationService
             OrganizationSlug = organization.Slug,
             OrganizationName = organization.DisplayName,
             RoleIds = roleIds,
-            WasExistingMember = membership is not null,
+            WasExistingMember = wasExistingMember,
             WasExistingUser = wasExistingUser
         };
     }

@@ -124,7 +124,7 @@ public sealed class OrganizationMembershipService : IOrganizationMembershipServi
         }
 
         _dbContext.OrganizationMemberships.Add(membership);
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await SaveMembershipChangesAsync(cancellationToken);
         await _dbContext.Entry(membership)
             .Collection(m => m.RoleAssignments)
             .LoadAsync(cancellationToken)
@@ -454,160 +454,204 @@ public sealed class OrganizationMembershipService : IOrganizationMembershipServi
 
     private sealed record UserProjection(Guid Id, string? Email, string? DisplayName);
 
-    public async Task<OrganizationMembership> UpdateMembershipAsync(OrganizationMembershipUpdateRequest request, CancellationToken cancellationToken = default)
+    public async Task<OrganizationMembership> UpdateMembershipAsync(OrganizationMembershipUpdateRequest request,
+        CancellationToken cancellationToken = default) =>
+        (await UpdateRolesAsync(request, false, null, cancellationToken))!;
+
+    public async Task<OrganizationMembership?> TryUpdateMembershipAsync(OrganizationMembershipUpdateRequest request,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>> authorizeChanges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorizeChanges);
+        var updated = await UpdateRolesAsync(request, false, authorizeChanges, cancellationToken);
+        if (updated is null) return null;
+        return await GetMembershipAsync(request.OrganizationId, request.UserId, cancellationToken)
+            ?? throw MembershipChanged();
+    }
+
+    public async Task AddRolesAsync(Guid organizationId, Guid userId, IReadOnlyCollection<Guid> roleIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(roleIds);
+        var request = new OrganizationMembershipUpdateRequest { OrganizationId = organizationId, UserId = userId, RoleIds = roleIds };
+        await UpdateRolesAsync(request, true, null, cancellationToken);
+    }
+
+    private async Task<OrganizationMembership?> UpdateRolesAsync(OrganizationMembershipUpdateRequest request, bool additionsOnly,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>>? authorizeChanges, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.OrganizationId == Guid.Empty)
-        {
-            throw new ArgumentException("Organization identifier is required.", nameof(request));
-        }
-
-        if (request.UserId == Guid.Empty)
-        {
-            throw new ArgumentException("User identifier is required.", nameof(request));
-        }
-
+        ValidateMembershipKey(request.OrganizationId, request.UserId);
         var membership = await _dbContext.OrganizationMemberships
-            .Include(entity => entity.RoleAssignments)
-            .FirstOrDefaultAsync(entity => entity.OrganizationId == request.OrganizationId && entity.UserId == request.UserId, cancellationToken)
-            .ConfigureAwait(false);
+            .Include(entity => entity.Organization)
+            .SingleOrDefaultAsync(entity => entity.OrganizationId == request.OrganizationId && entity.UserId == request.UserId, cancellationToken)
+            ?? throw new KeyNotFoundException("Membership not found.");
 
-        if (membership is null)
+        var assignments = await _dbContext.OrganizationRoleAssignments
+            .Where(item => item.OrganizationId == request.OrganizationId && item.UserId == request.UserId)
+            .ToArrayAsync(cancellationToken);
+        var existingIds = assignments.Select(assignment => assignment.RoleId).ToHashSet();
+        var desiredIds = request.RoleIds is null ? existingIds : NormalizeRoleIds(request.RoleIds);
+        var additions = desiredIds.Except(existingIds).ToArray();
+        var removals = additionsOnly ? [] : assignments.Where(assignment => !desiredIds.Contains(assignment.RoleId)).ToArray();
+        var changedIds = additions.Concat(removals.Select(assignment => assignment.RoleId)).ToArray();
+        if (authorizeChanges is not null && !await authorizeChanges(changedIds, cancellationToken))
         {
-            throw new KeyNotFoundException("Membership not found.");
+            return null;
         }
-
-        var organization = await _dbContext.Organizations
-            .AsNoTracking()
-            .FirstOrDefaultAsync(entity => entity.Id == request.OrganizationId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (organization is null)
-        {
-            throw new KeyNotFoundException($"Organization {request.OrganizationId} was not found.");
-        }
-
-        var changed = false;
-        OrganizationLifecycleContext? updateContext = null;
-
-        if (request.RoleIds is not null)
-        {
-            var roleIds = NormalizeRoleIds(request.RoleIds);
-            var existingAssignments = membership.RoleAssignments.ToDictionary(assignment => assignment.RoleId);
-
-            if (!roleIds.SetEquals(existingAssignments.Keys))
-            {
-                var roles = await _dbContext.OrganizationRoles
-                    .Where(role => roleIds.Contains(role.Id))
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (roles.Count != roleIds.Count)
-                {
-                    throw new KeyNotFoundException("One or more roles could not be found.");
-                }
-
-                ValidateRolesForOrganization(request.OrganizationId, organization.TenantId, roles);
-
-                var requestedRoleIds = roleIds.ToArray();
-                updateContext ??= new OrganizationLifecycleContext(
-                    OrganizationLifecycleEvent.MembershipUpdated,
-                    organization.Id,
-                    organization.Slug,
-                    organization.DisplayName,
-                    TargetUserId: membership.UserId,
-                    Items: new Dictionary<string, object?>
-                    {
-                        ["RoleIds"] = requestedRoleIds
-                    });
-
-                await _lifecycleDispatcher.EnsureCanUpdateMembershipAsync(updateContext, cancellationToken).ConfigureAwait(false);
-
-                foreach (var assignment in existingAssignments.Values)
-                {
-                    if (!roleIds.Contains(assignment.RoleId))
-                    {
-                        _dbContext.OrganizationRoleAssignments.Remove(assignment);
-                    }
-                }
-
-                foreach (var role in roles)
-                {
-                    if (!existingAssignments.ContainsKey(role.Id))
-                    {
-                        membership.RoleAssignments.Add(new OrganizationRoleAssignment
-                        {
-                            OrganizationId = membership.OrganizationId,
-                            UserId = membership.UserId,
-                            RoleId = role.Id,
-                            TenantId = organization.TenantId,
-                            CreatedAtUtc = DateTimeOffset.UtcNow
-                        });
-                    }
-                }
-
-                changed = true;
-            }
-        }
-
-        if (!changed)
+        if (changedIds.Length == 0)
         {
             return membership;
         }
 
-        membership.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
-        _logger?.LogInformation(
-            "Updated membership for user {UserId} in organization {OrganizationId}",
-            membership.UserId,
-            membership.OrganizationId);
-
-        if (updateContext is not null)
+        var organization = membership.Organization ?? throw new KeyNotFoundException($"Organization {request.OrganizationId} was not found.");
+        var addedRoles = await _dbContext.OrganizationRoles.Where(role => additions.Contains(role.Id)).ToListAsync(cancellationToken);
+        if (addedRoles.Count != additions.Length)
         {
-            await _lifecycleDispatcher.NotifyMembershipUpdatedAsync(updateContext, cancellationToken).ConfigureAwait(false);
+            throw new KeyNotFoundException("One or more roles could not be found.");
         }
+        ValidateRolesForOrganization(request.OrganizationId, organization.TenantId, addedRoles);
 
+        var context = new OrganizationLifecycleContext(OrganizationLifecycleEvent.MembershipUpdated,
+            organization.Id, organization.Slug, organization.DisplayName, TargetUserId: membership.UserId,
+            Items: new Dictionary<string, object?> { ["RoleIds"] = additionsOnly ? existingIds.Union(additions).ToArray() : desiredIds.ToArray() });
+        await _lifecycleDispatcher.EnsureCanUpdateMembershipAsync(context, cancellationToken);
+
+        _dbContext.OrganizationRoleAssignments.RemoveRange(removals);
+        foreach (var roleId in additions)
+        {
+            membership.RoleAssignments.Add(new OrganizationRoleAssignment
+            {
+                OrganizationId = membership.OrganizationId,
+                UserId = membership.UserId,
+                RoleId = roleId,
+                TenantId = organization.TenantId,
+                CreatedAtUtc = DateTimeOffset.UtcNow
+            });
+        }
+        membership.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await SaveMembershipChangesAsync(cancellationToken);
+        _logger?.LogInformation("Updated membership for user {UserId} in organization {OrganizationId}", membership.UserId, organization.Id);
+        await _lifecycleDispatcher.NotifyMembershipUpdatedAsync(context, cancellationToken);
         return membership;
     }
 
     public async Task RemoveMemberAsync(Guid organizationId, Guid userId, CancellationToken cancellationToken = default)
     {
-        if (organizationId == Guid.Empty)
-        {
-            throw new ArgumentException("Organization identifier is required.", nameof(organizationId));
-        }
+        await RemoveMemberCoreAsync(organizationId, userId, null, cancellationToken);
+    }
 
-        if (userId == Guid.Empty)
-        {
-            throw new ArgumentException("User identifier is required.", nameof(userId));
-        }
+    public Task<bool> TryRemoveMemberAsync(Guid organizationId, Guid userId,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>> authorizeRemovals,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorizeRemovals);
+        return RemoveMemberCoreAsync(organizationId, userId, authorizeRemovals, cancellationToken);
+    }
 
-        var membership = await _dbContext.OrganizationMemberships
-            .Include(entity => entity.Organization)
-            .FirstOrDefaultAsync(entity => entity.OrganizationId == organizationId && entity.UserId == userId, cancellationToken)
-            .ConfigureAwait(false);
-
+    private async Task<bool> RemoveMemberCoreAsync(Guid organizationId, Guid userId,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>>? authorizeRemovals, CancellationToken cancellationToken)
+    {
+        ValidateMembershipKey(organizationId, userId);
+        var membership = await GetMembershipAsync(organizationId, userId, cancellationToken);
         if (membership is null)
         {
+            return true;
+        }
+
+        var roleIds = membership.RoleAssignments.Select(item => item.RoleId).ToArray();
+        if (authorizeRemovals is not null && !await authorizeRemovals(roleIds, cancellationToken))
+        {
+            return false;
+        }
+        var context = new OrganizationLifecycleContext(OrganizationLifecycleEvent.MembershipRevoked, organizationId,
+            membership.Organization?.Slug, membership.Organization?.DisplayName, TargetUserId: userId);
+        await _lifecycleDispatcher.EnsureCanRevokeMembershipAsync(context, cancellationToken);
+
+        var target = _dbContext.OrganizationMemberships.Where(item => item.OrganizationId == organizationId && item.UserId == userId);
+        if (authorizeRemovals is null)
+        {
+            var current = await target.Include(item => item.RoleAssignments).SingleOrDefaultAsync(cancellationToken);
+            if (current is null) return true;
+            _dbContext.OrganizationMemberships.Remove(current);
+            await SaveMembershipChangesAsync(cancellationToken);
+        }
+        else
+        {
+            var approvedTarget = target.Where(item => item.RoleAssignments.Count == roleIds.Length
+                && !item.RoleAssignments.Any(assignment => !roleIds.Contains(assignment.RoleId)));
+            await DeleteApprovedMembershipAsync(approvedTarget, membership.CreatedAtUtc, cancellationToken);
+        }
+
+        _logger?.LogInformation("Removed user {UserId} from organization {OrganizationId}", userId, organizationId);
+        await _lifecycleDispatcher.NotifyMembershipRevokedAsync(context, cancellationToken);
+        return true;
+    }
+
+    private async Task DeleteApprovedMembershipAsync(IQueryable<OrganizationMembership> approvedTarget,
+        DateTimeOffset createdAt, CancellationToken cancellationToken)
+    {
+        if (_dbContext.Database.IsRelational())
+        {
+            // The serializable predicate also protects against child inserts racing the FK cascade.
+            var strategy = _dbContext.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+                var storedCreatedAt = await approvedTarget.Select(item => (DateTimeOffset?)item.CreatedAtUtc).SingleOrDefaultAsync(cancellationToken);
+                if (storedCreatedAt != createdAt || await approvedTarget.ExecuteDeleteAsync(cancellationToken) != 1)
+                {
+                    throw MembershipChanged();
+                }
+                await transaction.CommitAsync(cancellationToken);
+            });
             return;
         }
 
-        var lifecycleContext = new OrganizationLifecycleContext(
-            OrganizationLifecycleEvent.MembershipRevoked,
-            membership.OrganizationId,
-            membership.Organization?.Slug,
-            membership.Organization?.DisplayName,
-            TargetUserId: membership.UserId);
+        await NonRelationalWriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            var current = await approvedTarget.Include(item => item.RoleAssignments).SingleOrDefaultAsync(cancellationToken)
+                ?? throw MembershipChanged();
+            if (current.CreatedAtUtc != createdAt) throw MembershipChanged();
+            _dbContext.OrganizationMemberships.Remove(current);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            NonRelationalWriteLock.Release();
+        }
+    }
 
-        await _lifecycleDispatcher.EnsureCanRevokeMembershipAsync(lifecycleContext, cancellationToken).ConfigureAwait(false);
+    private static DbUpdateConcurrencyException MembershipChanged() =>
+        new("The membership changed during authorization. Reload the membership and retry.");
 
-        _dbContext.OrganizationMemberships.Remove(membership);
-        await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    // Non-relational stores cannot enlist the comparison and cascade in a database transaction.
+    private static readonly SemaphoreSlim NonRelationalWriteLock = new(1, 1);
 
-        _logger?.LogInformation("Removed user {UserId} from organization {OrganizationId}", userId, organizationId);
+    private async Task SaveMembershipChangesAsync(CancellationToken cancellationToken)
+    {
+        if (_dbContext.Database.IsRelational())
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return;
+        }
 
-        await _lifecycleDispatcher.NotifyMembershipRevokedAsync(lifecycleContext, cancellationToken).ConfigureAwait(false);
+        await NonRelationalWriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            NonRelationalWriteLock.Release();
+        }
+    }
+
+    private static void ValidateMembershipKey(Guid organizationId, Guid userId)
+    {
+        if (organizationId == Guid.Empty) throw new ArgumentException("Organization identifier is required.", nameof(organizationId));
+        if (userId == Guid.Empty) throw new ArgumentException("User identifier is required.", nameof(userId));
     }
 
     private static HashSet<Guid> NormalizeRoleIds(IEnumerable<Guid> roleIds)

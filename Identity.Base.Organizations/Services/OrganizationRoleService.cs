@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
@@ -173,6 +174,30 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
         return new PagedResult<OrganizationRole>(normalized.Page, normalized.PageSize, total, items);
     }
 
+    public async Task<bool> TryDeleteAsync(Guid roleId, Guid organizationId, Func<CancellationToken, Task<bool>> authorize,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorize);
+        // Deleting a role also deletes its grants. Serialize the authority check with that cascade.
+        return await _dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = _dbContext.Database.IsRelational()
+                ? await _dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+                : null;
+            if (!await authorize(cancellationToken))
+            {
+                return false;
+            }
+
+            await DeleteAsync(roleId, organizationId, cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+            return true;
+        });
+    }
+
     public async Task DeleteAsync(Guid roleId, Guid organizationId, CancellationToken cancellationToken = default)
     {
         if (roleId == Guid.Empty)
@@ -328,6 +353,19 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
 
     public async Task UpdatePermissionsAsync(Guid roleId, Guid organizationId, IEnumerable<string> permissions, CancellationToken cancellationToken = default)
     {
+        await UpdatePermissionsCoreAsync(roleId, organizationId, permissions, null, cancellationToken);
+    }
+
+    public Task<bool> TryUpdatePermissionsAsync(Guid roleId, Guid organizationId, IEnumerable<string> permissions,
+        Func<CancellationToken, Task<bool>> authorize, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorize);
+        return UpdatePermissionsCoreAsync(roleId, organizationId, permissions, authorize, cancellationToken);
+    }
+
+    private async Task<bool> UpdatePermissionsCoreAsync(Guid roleId, Guid organizationId, IEnumerable<string> permissions,
+        Func<CancellationToken, Task<bool>>? authorize, CancellationToken cancellationToken)
+    {
         if (roleId == Guid.Empty)
         {
             throw new ArgumentException("Role identifier is required.", nameof(roleId));
@@ -339,6 +377,16 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
         }
 
         ArgumentNullException.ThrowIfNull(permissions);
+
+        var existingAssignments = await _dbContext.OrganizationRolePermissions
+            .Where(permission => permission.RoleId == roleId && permission.OrganizationId == organizationId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (authorize is not null && !await authorize(cancellationToken))
+        {
+            return false;
+        }
 
         var organization = await _dbContext.Organizations
             .FirstOrDefaultAsync(entity => entity.Id == organizationId, cancellationToken)
@@ -401,11 +449,6 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             }
         }
 
-        var existingAssignments = await _dbContext.OrganizationRolePermissions
-            .Where(permission => permission.RoleId == roleId && permission.OrganizationId == organizationId)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
         var removed = 0;
         foreach (var assignment in existingAssignments)
         {
@@ -450,6 +493,7 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             organizationId,
             added,
             removed);
+        return true;
     }
 
     private IQueryable<OrganizationRole> BuildRoleQuery(Guid? tenantId, Guid? organizationId)

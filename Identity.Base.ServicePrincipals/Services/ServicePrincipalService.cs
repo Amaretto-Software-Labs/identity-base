@@ -202,7 +202,15 @@ public sealed class ServicePrincipalService(
         await RevokeTokensAsync(principal.Id, cancellationToken);
     }
 
-    public async Task ReplaceRolesAsync(Guid id, IReadOnlyCollection<string> roleNames, CancellationToken cancellationToken)
+    public Task ReplaceRolesAsync(Guid id, IReadOnlyCollection<string> roleNames, CancellationToken cancellationToken) =>
+        ReplaceRolesCoreAsync(id, roleNames, null, cancellationToken);
+
+    internal Task<bool> TryReplaceRolesAsync(Guid id, IReadOnlyCollection<string> roleNames,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>> authorizeChanges, CancellationToken cancellationToken) =>
+        ReplaceRolesCoreAsync(id, roleNames, authorizeChanges, cancellationToken);
+
+    private async Task<bool> ReplaceRolesCoreAsync(Guid id, IReadOnlyCollection<string> roleNames,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<bool>>? authorizeChanges, CancellationToken cancellationToken)
     {
         _ = await FindRequiredAsync(id, cancellationToken);
         var normalized = roleNames.Where(name => !string.IsNullOrWhiteSpace(name))
@@ -226,13 +234,24 @@ public sealed class ServicePrincipalService(
 
         var existing = await roleDbContext.ServicePrincipalRoles
             .Where(item => item.ServicePrincipalId == id).ToListAsync(cancellationToken);
-        roleDbContext.ServicePrincipalRoles.RemoveRange(existing);
-        roleDbContext.ServicePrincipalRoles.AddRange(roles.Select(role => new ServicePrincipalRole
+        var existingIds = existing.Select(item => item.RoleId).ToHashSet();
+        var desiredIds = roles.Select(role => role.Id).ToHashSet();
+        var removals = existing.Where(item => !desiredIds.Contains(item.RoleId)).ToArray();
+        var additions = desiredIds.Except(existingIds).ToArray();
+        var changedIds = additions.Concat(removals.Select(item => item.RoleId)).ToArray();
+        if (authorizeChanges is not null && !await authorizeChanges(changedIds, cancellationToken))
+        {
+            return false;
+        }
+
+        roleDbContext.ServicePrincipalRoles.RemoveRange(removals);
+        roleDbContext.ServicePrincipalRoles.AddRange(additions.Select(roleId => new ServicePrincipalRole
         {
             ServicePrincipalId = id,
-            RoleId = role.Id
+            RoleId = roleId
         }));
         await roleDbContext.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     public async Task<ServicePrincipal> FindRequiredAsync(Guid id, CancellationToken cancellationToken) =>

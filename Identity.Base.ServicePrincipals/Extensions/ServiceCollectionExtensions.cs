@@ -1,3 +1,4 @@
+using Identity.Base.Admin.Authorization;
 using Identity.Base.OpenIddict;
 using Identity.Base.Roles.Options;
 using Identity.Base.ServicePrincipals.Data;
@@ -34,6 +35,7 @@ public static class ServiceCollectionExtensions
         var modelOptions = new ServicePrincipalModelOptions();
         services.TryAddSingleton(modelOptions);
         services.TryAddScoped<ServicePrincipalService>();
+        services.TryAddScoped<GlobalRoleDelegation>();
         services.TryAddScoped<IPasswordHasher<ServicePrincipalCredential>, PasswordHasher<ServicePrincipalCredential>>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IClientCredentialsPrincipalProvider, ServicePrincipalPrincipalProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IManagedClientCredentialsClientResolver, ServicePrincipalPrincipalProvider>());

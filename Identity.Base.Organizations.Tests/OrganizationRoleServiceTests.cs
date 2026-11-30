@@ -8,7 +8,9 @@ using Identity.Base.Organizations.Options;
 using Identity.Base.Organizations.Services;
 using Identity.Base.Roles;
 using Identity.Base.Roles.Entities;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -194,6 +196,58 @@ public class OrganizationRoleServiceTests
             service.UpdatePermissionsAsync(role.Id, organization.Id, [memberRead, "identity.admin"]));
 
         (await service.GetPermissionsAsync(role.Id, organization.Id)).Explicit.ShouldBe([memberRead]);
+    }
+
+    [Fact]
+    public async Task DelegatedPermissionUpdate_PreservesGrantAddedDuringAuthorization()
+    {
+        await using var db = CreateContext(out var organization);
+        await using var catalog = CreateRoleContext();
+        var service = CreateService(db, catalog);
+        var role = await service.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organization.Id, Name = "Operator" });
+        var read = new Permission { Name = UserOrganizationPermissions.OrganizationMembersRead };
+        var manage = new Permission { Name = UserOrganizationPermissions.OrganizationMembersManage };
+        catalog.Permissions.AddRange(read, manage);
+        await catalog.SaveChangesAsync();
+        await service.UpdatePermissionsAsync(role.Id, organization.Id, [read.Name]);
+
+        var applied = await service.TryUpdatePermissionsAsync(role.Id, organization.Id, [], async token =>
+        {
+            db.OrganizationRolePermissions.Add(new OrganizationRolePermission
+            {
+                Id = Guid.NewGuid(), OrganizationId = organization.Id, RoleId = role.Id, PermissionId = manage.Id
+            });
+            await db.SaveChangesAsync(token);
+            return true;
+        });
+
+        applied.ShouldBeTrue();
+        (await service.GetPermissionsAsync(role.Id, organization.Id)).Explicit.ShouldBe([manage.Name]);
+    }
+
+    [Fact]
+    public async Task DelegatedRoleDeletion_AuthorizesInsideSerializableTransaction()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new OrganizationDbContext(new DbContextOptionsBuilder<OrganizationDbContext>()
+            .UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var organization = new Organization { Id = Guid.NewGuid(), Slug = "role-test", DisplayName = "Test" };
+        db.Organizations.Add(organization);
+        await db.SaveChangesAsync();
+        await using var catalog = CreateRoleContext();
+        var service = CreateService(db, catalog);
+        var role = await service.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organization.Id, Name = "Operator" });
+
+        var deleted = await service.TryDeleteAsync(role.Id, organization.Id, token =>
+        {
+            db.Database.CurrentTransaction!.GetDbTransaction().IsolationLevel.ShouldBe(System.Data.IsolationLevel.Serializable);
+            return Task.FromResult(false);
+        });
+
+        deleted.ShouldBeFalse();
+        (await service.GetByIdAsync(role.Id)).ShouldNotBeNull();
     }
 
     [Fact]

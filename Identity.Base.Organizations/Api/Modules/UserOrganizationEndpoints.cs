@@ -338,20 +338,18 @@ public static class UserOrganizationEndpoints
                 return scopeResult;
             }
 
-            if (!await delegation.CanChangeAsync(organizationId, GetUserId(principal), userId, request.RoleIds, cancellationToken))
-            {
-                return Results.Forbid();
-            }
-
             try
             {
-                var membership = await membershipService.UpdateMembershipAsync(new OrganizationMembershipUpdateRequest
+                var membership = await membershipService.TryUpdateMembershipAsync(new OrganizationMembershipUpdateRequest
                 {
                     OrganizationId = organizationId,
                     UserId = userId,
                     RoleIds = request.RoleIds
-                }, cancellationToken).ConfigureAwait(false);
-
+                }, (changes, token) => delegation.CanAssignAsync(organizationId, GetUserId(principal), changes, token), cancellationToken);
+                if (membership is null)
+                {
+                    return Results.Forbid();
+                }
                 return Results.Ok(OrganizationApiMapper.ToMembershipDto(membership));
             }
             catch (ArgumentException ex)
@@ -361,6 +359,10 @@ public static class UserOrganizationEndpoints
             catch (KeyNotFoundException ex)
             {
                 return Results.NotFound(new ProblemDetails { Title = "Membership not found", Detail = ex.Message, Status = StatusCodes.Status404NotFound });
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                return Results.Conflict(new ProblemDetails { Title = "Membership conflict", Detail = ex.Message, Status = StatusCodes.Status409Conflict });
             }
             catch (InvalidOperationException ex)
             {
@@ -384,13 +386,16 @@ public static class UserOrganizationEndpoints
                 return scopeResult;
             }
 
-            if (!await delegation.CanChangeAsync(organizationId, GetUserId(principal), userId, [], cancellationToken))
+            try
             {
-                return Results.Forbid();
+                var removed = await membershipService.TryRemoveMemberAsync(organizationId, userId,
+                    (changes, token) => delegation.CanAssignAsync(organizationId, GetUserId(principal), changes, token), cancellationToken);
+                return removed ? Results.NoContent() : Results.Forbid();
             }
-
-            await membershipService.RemoveMemberAsync(organizationId, userId, cancellationToken).ConfigureAwait(false);
-            return Results.NoContent();
+            catch (DbUpdateConcurrencyException ex)
+            {
+                return Results.Conflict(new ProblemDetails { Title = "Membership conflict", Detail = ex.Message, Status = StatusCodes.Status409Conflict });
+            }
         })
         .RequireAuthorization(policy => policy.RequireOrganizationPermission(UserOrganizationPermissions.OrganizationMembersManage));
     }
@@ -486,14 +491,13 @@ public static class UserOrganizationEndpoints
 
             try
             {
-                var role = await roleService.GetByIdAsync(roleId, cancellationToken);
-                if (role?.OrganizationId == organizationId &&
-                    !await delegation.CanAssignAsync(organizationId, GetUserId(principal), [roleId], cancellationToken))
+                var deleted = await roleService.TryDeleteAsync(roleId, organizationId, async token =>
                 {
-                    return Results.Forbid();
-                }
-                await roleService.DeleteAsync(roleId, organizationId, cancellationToken).ConfigureAwait(false);
-                return Results.NoContent();
+                    var role = await roleService.GetByIdAsync(roleId, token);
+                    return role?.OrganizationId != organizationId ||
+                        await delegation.CanAssignAsync(organizationId, GetUserId(principal), [roleId], token);
+                }, cancellationToken);
+                return deleted ? Results.NoContent() : Results.Forbid();
             }
             catch (InvalidOperationException ex)
             {
@@ -553,13 +557,10 @@ public static class UserOrganizationEndpoints
 
             try
             {
-                if (!await delegation.CanEditPermissionsAsync(organizationId, GetUserId(principal), roleId,
-                    request.Permissions, cancellationToken))
-                {
-                    return Results.Forbid();
-                }
-                await roleService.UpdatePermissionsAsync(roleId, organizationId, request.Permissions, cancellationToken).ConfigureAwait(false);
-                return Results.NoContent();
+                var applied = await roleService.TryUpdatePermissionsAsync(roleId, organizationId, request.Permissions,
+                    token => delegation.CanEditPermissionsAsync(organizationId, GetUserId(principal), roleId,
+                        request.Permissions, token), cancellationToken);
+                return applied ? Results.NoContent() : Results.Forbid();
             }
             catch (ArgumentException ex)
             {

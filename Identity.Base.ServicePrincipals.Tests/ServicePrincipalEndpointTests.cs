@@ -7,6 +7,7 @@ using Identity.Base.Logging;
 using Identity.Base.Roles;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Entities;
+using Identity.Base.Roles.Options;
 using Identity.Base.ServicePrincipals.Api;
 using Identity.Base.ServicePrincipals.Data;
 using Identity.Base.ServicePrincipals.Domain;
@@ -34,6 +35,9 @@ namespace Identity.Base.ServicePrincipals.Tests;
 
 public sealed class ServicePrincipalEndpointTests
 {
+    private static readonly Guid OperatorId = Guid.Parse("73b69302-11bf-4c28-9c05-b55bb728686e");
+    private static readonly Guid MachineOperatorId = Guid.Parse("41ae4483-83ea-49d2-b2f4-4c19b9ac9c13");
+
     [Fact]
     public async Task List_SearchesDisplayNameAndClientIdIgnoringCase()
     {
@@ -209,6 +213,101 @@ public sealed class ServicePrincipalEndpointTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PutRoles_AuthorizesOnlyChangedRolesAgainstTheActorsCurrentGlobalGrants(bool machineCaller)
+    {
+        await using var app = BuildTestApplication(Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Substitute.For<IAuditLogger>());
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityRolesDbContext>();
+        var principals = scope.ServiceProvider.GetRequiredService<ServicePrincipalDbContext>();
+        var target = new ServicePrincipal("Target", "target");
+        principals.ServicePrincipals.Add(target);
+        await principals.SaveChangesAsync();
+
+        var privileged = new Role { Name = "DeploymentAdmin" };
+        var protectedRole = new Role { Name = "ProtectedAdmin" }; // No permissions; role identity itself is protected.
+        var ordinary = new Role { Name = "Reader" };
+        var deploy = new Permission { Name = "deployment.manage" };
+        db.Permissions.Add(deploy);
+        db.Roles.AddRange(privileged, protectedRole, ordinary);
+        db.RolePermissions.Add(new RolePermission { RoleId = privileged.Id, PermissionId = deploy.Id });
+        db.ServicePrincipalRoles.Add(new ServicePrincipalRole { ServicePrincipalId = target.Id, RoleId = privileged.Id });
+        // A service principal must never inherit a user's grants with the same subject ID.
+        db.UserRoles.Add(new UserRole { UserId = MachineOperatorId, RoleId = protectedRole.Id });
+        await db.SaveChangesAsync();
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        if (machineCaller)
+        {
+            client.DefaultRequestHeaders.Add("X-Test-Service-Principal", "true");
+        }
+        var url = $"/admin/service-principals/{target.Id:D}/roles";
+        async Task AssertUpdateAsync(string[] desired, int expectedStatus, params string[] expectedRoles)
+        {
+            using var response = await client.PutAsJsonAsync(url, new { Roles = desired });
+            ((int)response.StatusCode).ShouldBe(expectedStatus, await response.Content.ReadAsStringAsync());
+            var assigned = await db.ServicePrincipalRoles.Where(item => item.ServicePrincipalId == target.Id)
+                .Select(item => item.Role.Name).OrderBy(name => name).ToArrayAsync();
+            assigned.ShouldBe(expectedRoles);
+        }
+
+        await AssertUpdateAsync([ordinary.Name], StatusCodes.Status403Forbidden, privileged.Name);
+        await AssertUpdateAsync([privileged.Name, protectedRole.Name], StatusCodes.Status403Forbidden, privileged.Name);
+        await AssertUpdateAsync([privileged.Name, ordinary.Name], StatusCodes.Status200OK, privileged.Name, ordinary.Name);
+        await AssertUpdateAsync([privileged.Name], StatusCodes.Status200OK, privileged.Name);
+
+        db.ServicePrincipalRoles.Remove(await db.ServicePrincipalRoles.SingleAsync(item => item.ServicePrincipalId == target.Id));
+        await db.SaveChangesAsync();
+        await AssertUpdateAsync([privileged.Name], StatusCodes.Status403Forbidden);
+
+        db.ServicePrincipalRoles.Add(new ServicePrincipalRole { ServicePrincipalId = target.Id, RoleId = protectedRole.Id });
+        await db.SaveChangesAsync();
+        await AssertUpdateAsync([], StatusCodes.Status403Forbidden, protectedRole.Name);
+
+        // Route authorization still succeeds for the test token after its backing role is revoked.
+        if (machineCaller)
+        {
+            db.ServicePrincipalRoles.Remove(await db.ServicePrincipalRoles.SingleAsync(item => item.ServicePrincipalId == MachineOperatorId));
+        }
+        else
+        {
+            db.UserRoles.Remove(await db.UserRoles.SingleAsync(item => item.UserId == OperatorId));
+        }
+        await db.SaveChangesAsync();
+        await AssertUpdateAsync([protectedRole.Name, ordinary.Name], StatusCodes.Status403Forbidden, protectedRole.Name);
+    }
+
+    [Fact]
+    public async Task IssueCredential_DeniesAccessToPrincipalWithRolesOutsideTheOperatorsAuthority()
+    {
+        await using var app = BuildTestApplication(Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), Substitute.For<IAuditLogger>());
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityRolesDbContext>();
+        var principals = scope.ServiceProvider.GetRequiredService<ServicePrincipalDbContext>();
+        var target = new ServicePrincipal("Privileged", "privileged");
+        principals.ServicePrincipals.Add(target);
+        await principals.SaveChangesAsync();
+        var protectedRole = new Role { Name = "ProtectedAdmin" };
+        db.Roles.Add(protectedRole);
+        db.ServicePrincipalRoles.Add(new ServicePrincipalRole { ServicePrincipalId = target.Id, RoleId = protectedRole.Id });
+        await db.SaveChangesAsync();
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var url = $"/admin/service-principals/{target.Id:D}/credentials";
+        using var denied = await client.PostAsJsonAsync(url, new { Name = "rollover" });
+        ((int)denied.StatusCode).ShouldBe(StatusCodes.Status403Forbidden);
+        (await principals.ServicePrincipalCredentials.AnyAsync()).ShouldBeFalse();
+
+        db.UserRoles.Add(new UserRole { UserId = OperatorId, RoleId = protectedRole.Id });
+        await db.SaveChangesAsync();
+        using var allowed = await client.PostAsJsonAsync(url, new { Name = "rollover" });
+        ((int)allowed.StatusCode).ShouldBe(StatusCodes.Status201Created);
+    }
+
     [Fact]
     public async Task IssueCredential_AllowsNonExpiringCredential()
     {
@@ -336,6 +435,7 @@ public sealed class ServicePrincipalEndpointTests
         builder.Services.AddDbContext<ServicePrincipalDbContext>(options => options.UseInMemoryDatabase("endpoint-sp"));
         builder.Services.AddDbContext<IdentityRolesDbContext>(options => options.UseInMemoryDatabase("endpoint-roles"));
         builder.Services.AddScoped<IRoleDbContext>(provider => provider.GetRequiredService<IdentityRolesDbContext>());
+        builder.Services.AddScoped<GlobalRoleDelegation>();
         builder.Services.AddScoped<ServicePrincipalService>();
         builder.Services.AddSingleton(Substitute.For<IAuditLogger>());
         var app = builder.Build();
@@ -385,6 +485,7 @@ public sealed class ServicePrincipalEndpointTests
         builder.Services.AddDbContext<IdentityRolesDbContext>(options =>
             options.UseInMemoryDatabase(roleDatabaseName));
         builder.Services.AddScoped<IRoleDbContext>(provider => provider.GetRequiredService<IdentityRolesDbContext>());
+        builder.Services.AddScoped<GlobalRoleDelegation>();
         builder.Services.AddScoped<ServicePrincipalService>();
         builder.Services.AddSingleton(auditLogger);
         builder.Services.AddScoped<AdminMutationAudit>();
@@ -393,8 +494,22 @@ public sealed class ServicePrincipalEndpointTests
         builder.Services.AddSingleton(Substitute.For<IOpenIddictTokenManager>());
         builder.Services.AddSingleton<IPasswordHasher<ServicePrincipalCredential>, PasswordHasher<ServicePrincipalCredential>>();
         builder.Services.AddOptions<ServicePrincipalOptions>();
+        builder.Services.Configure<RoleConfigurationOptions>(options => options.DefaultAdminRoles.Add("ProtectedAdmin"));
         var app = builder.Build();
         app.MapIdentityBaseServicePrincipalEndpoints();
+        using var scope = app.Services.CreateScope();
+        var roles = scope.ServiceProvider.GetRequiredService<IdentityRolesDbContext>();
+        var operatorRole = new Role { Name = "PrincipalOperator" };
+        roles.Roles.Add(operatorRole);
+        foreach (var name in new[] { ServicePrincipalPermissions.ManageRoles, ServicePrincipalPermissions.ManageCredentials })
+        {
+            var permission = new Permission { Name = name };
+            roles.Permissions.Add(permission);
+            roles.RolePermissions.Add(new RolePermission { RoleId = operatorRole.Id, PermissionId = permission.Id });
+        }
+        roles.UserRoles.Add(new UserRole { UserId = OperatorId, RoleId = operatorRole.Id });
+        roles.ServicePrincipalRoles.Add(new ServicePrincipalRole { ServicePrincipalId = MachineOperatorId, RoleId = operatorRole.Id });
+        roles.SaveChanges();
         return app;
     }
 
@@ -435,9 +550,13 @@ public sealed class ServicePrincipalEndpointTests
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            var identity = new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "service-principal-test")],
-                AuthenticationScheme);
+            var machine = Request.Headers.ContainsKey("X-Test-Service-Principal");
+            var identity = new ClaimsIdentity(AuthenticationScheme);
+            identity.AddClaim(new Claim("sub", (machine ? MachineOperatorId : OperatorId).ToString("D")));
+            if (machine)
+            {
+                identity.AddClaim(new Claim("identity.principal_type", "ServicePrincipal"));
+            }
             var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), AuthenticationScheme);
             return Task.FromResult(AuthenticateResult.Success(ticket));
         }

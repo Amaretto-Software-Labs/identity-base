@@ -147,6 +147,7 @@ public class RoleSeederTests
             new IdentityBaseSeedCallbacks(),
             new ServiceCollection().BuildServiceProvider());
 
+        var originalStamp = role.ConcurrencyStamp;
         await seeder.SeedAsync();
 
         var dbPermission = await context.Permissions.SingleAsync(p => p.Name == "users.read");
@@ -161,6 +162,15 @@ public class RoleSeederTests
             .Join(context.Permissions, rp => rp.PermissionId, p => p.Id, (rp, p) => p.Name)
             .ToListAsync();
         adminPermissions.ShouldBe(new[] { "users.read", "users.create" }, ignoreOrder: true);
+        adminRole.ConcurrencyStamp.ShouldNotBe(originalStamp);
+        var updatedStamp = adminRole.ConcurrencyStamp;
+        await seeder.SeedAsync();
+        adminRole.ConcurrencyStamp.ShouldBe(updatedStamp);
+
+        roleOptions.Value.Definitions.Single().Permissions.Remove("users.create");
+        await seeder.SeedAsync();
+        adminRole.ConcurrencyStamp.ShouldNotBe(updatedStamp);
+
     }
 
     [Fact]

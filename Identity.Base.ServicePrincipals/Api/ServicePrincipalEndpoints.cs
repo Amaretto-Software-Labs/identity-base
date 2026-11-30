@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Identity.Base.Admin.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Identity.Base.Abstractions.Pagination;
 using Identity.Base.Admin.Configuration;
@@ -215,11 +217,19 @@ internal static class ServicePrincipalEndpoints
 
     private static async Task<IResult> PutRolesAsync(
         Guid id, UpdateServicePrincipalRolesRequest request, ServicePrincipalService service,
+        ClaimsPrincipal caller, GlobalRoleDelegation delegation,
         IRoleDbContext roleDbContext, IAuditLogger auditLogger, CancellationToken cancellationToken)
     {
         try
         {
-            await service.ReplaceRolesAsync(id, request.Roles ?? [], cancellationToken);
+            var authorized = await service.TryReplaceRolesAsync(id, request.Roles ?? [],
+                (changedRoleIds, token) => delegation.CanDelegateByIdAsync(caller,
+                    ServicePrincipalPermissions.ManageRoles, changedRoleIds, token), cancellationToken);
+            if (!authorized)
+            {
+                return Results.Forbid();
+            }
+
             var roles = await GetRoleNamesAsync(id, roleDbContext, cancellationToken);
             await auditLogger.LogAnonymousAsync(AuditEventTypes.AdminServicePrincipalRolesUpdated,
                 new { Id = id, Roles = roles }, cancellationToken);
@@ -249,10 +259,18 @@ internal static class ServicePrincipalEndpoints
 
     private static async Task<IResult> IssueCredentialAsync(
         Guid id, IssueServicePrincipalCredentialRequest request, ServicePrincipalService service,
+        ClaimsPrincipal caller, GlobalRoleDelegation delegation, IRoleDbContext roleDbContext,
         IAuditLogger auditLogger, CancellationToken cancellationToken)
     {
         try
         {
+            var roleIds = await roleDbContext.ServicePrincipalRoles.Where(item => item.ServicePrincipalId == id)
+                .Select(item => item.RoleId).ToArrayAsync(cancellationToken);
+            if (!await delegation.CanDelegateByIdAsync(caller, ServicePrincipalPermissions.ManageCredentials, roleIds, cancellationToken))
+            {
+                return Results.Forbid();
+            }
+
             var issued = await service.IssueCredentialAsync(id, request.Name, request.ExpiresAt, cancellationToken);
             await auditLogger.LogAnonymousAsync(AuditEventTypes.AdminServicePrincipalCredentialIssued,
                 new { ServicePrincipalId = id, issued.Credential.Id, issued.Credential.Name }, cancellationToken);

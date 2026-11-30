@@ -23,7 +23,6 @@ using Identity.Base.Lifecycle;
 using Identity.Base.Options;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Services;
-using Identity.Base.Roles.Options;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -453,9 +452,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         AdminUserCreateRequest request,
         UserManager<ApplicationUser> userManager,
         ClaimsPrincipal principal,
-        IAuthorizationService authorization,
-        IRoleDbContext roleDbContext,
-        IOptions<RoleConfigurationOptions> roleOptions,
+        GlobalRoleDelegation delegation,
         IRoleAssignmentService roleAssignmentService,
         IAccountEmailService accountEmailService,
         IOptions<RegistrationOptions> registrationOptions,
@@ -493,8 +490,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         var normalizedRoles = NormalizeRoleNames(request.Roles);
 
-        if (normalizedRoles.Count > 0 && !await CanDelegateRolesAsync(principal, normalizedRoles,
-            authorization, roleDbContext, roleOptions.Value, cancellationToken))
+        if (normalizedRoles.Count > 0 && !await delegation.CanDelegateByNameAsync(principal, "users.manage-roles", normalizedRoles, cancellationToken))
         {
             return Results.Forbid();
         }
@@ -996,51 +992,11 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         return Results.Ok(new AdminUserRolesResponse(roles));
     }
 
-    private static async Task<bool> CanDelegateRolesAsync(ClaimsPrincipal principal, IReadOnlyCollection<string> names,
-        IAuthorizationService authorization, IRoleDbContext db,
-        RoleConfigurationOptions options, CancellationToken cancellationToken)
-    {
-        if (!(await authorization.AuthorizeAsync(principal, null, new PermissionRequirement("users.manage-roles"))).Succeeded
-            || !Guid.TryParse(principal.FindFirstValue("sub") ?? principal.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
-        {
-            return false;
-        }
-
-        var requested = await db.Roles.Where(role => names.Contains(role.Name)).ToListAsync(cancellationToken);
-        if (requested.Count != names.Count)
-        {
-            return false;
-        }
-
-        var heldRoleIds = principal.FindFirstValue("identity.principal_type") == "ServicePrincipal"
-            ? db.ServicePrincipalRoles.Where(role => role.ServicePrincipalId == actorId).Select(role => role.RoleId)
-            : db.UserRoles.Where(role => role.UserId == actorId).Select(role => role.RoleId);
-        var held = await db.Roles.Where(role => heldRoleIds.Contains(role.Id))
-            .Select(role => role.Name).ToListAsync(cancellationToken);
-        if (names.Intersect(options.DefaultAdminRoles, StringComparer.OrdinalIgnoreCase)
-            .Except(held, StringComparer.OrdinalIgnoreCase).Any())
-        {
-            return false;
-        }
-
-        var roleIds = requested.Select(role => role.Id).ToArray();
-        var requestedPermissions = await db.RolePermissions.Where(grant => roleIds.Contains(grant.RoleId))
-            .Join(db.Permissions, grant => grant.PermissionId, permission => permission.Id, (_, permission) => permission.Name)
-            .Distinct().ToListAsync(cancellationToken);
-        var actorPermissions = await db.RolePermissions.Where(grant => heldRoleIds.Contains(grant.RoleId))
-            .Join(db.Permissions, grant => grant.PermissionId, permission => permission.Id, (_, permission) => permission.Name)
-            .Distinct().ToListAsync(cancellationToken);
-        return actorPermissions.Contains("users.manage-roles", StringComparer.OrdinalIgnoreCase)
-            && !requestedPermissions.Except(actorPermissions, StringComparer.OrdinalIgnoreCase).Any();
-    }
-
     private static async Task<IResult> UpdateUserRolesAsync(
         Guid id,
         AdminUserRolesUpdateRequest request,
         ClaimsPrincipal principal,
-        IAuthorizationService authorization,
-        IRoleDbContext roleDbContext,
-        IOptions<RoleConfigurationOptions> roleOptions,
+        GlobalRoleDelegation delegation,
         IRoleAssignmentService roleAssignmentService,
         UserManager<ApplicationUser> userManager,
         IAuditLogger auditLogger,
@@ -1068,7 +1024,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         {
             var applied = await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles, async (changedRoles, token) =>
             {
-                if (!await CanDelegateRolesAsync(principal, changedRoles, authorization, roleDbContext, roleOptions.Value, token))
+                if (!await delegation.CanDelegateByNameAsync(principal, "users.manage-roles", changedRoles, token))
                 {
                     return false;
                 }

@@ -86,6 +86,7 @@ namespace Identity.Base.Host.SqlServerMigrations.Data.Migrations.Roles
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");

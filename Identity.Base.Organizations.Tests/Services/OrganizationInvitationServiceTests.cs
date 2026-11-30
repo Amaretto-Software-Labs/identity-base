@@ -1,15 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Identity.Base.Abstractions.Pagination;
+using Identity.Base.Data;
 using Identity.Base.Identity;
 using Identity.Base.Logging;
 using Identity.Base.Organizations.Abstractions;
+using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
+using Identity.Base.Organizations.Infrastructure;
 using Identity.Base.Organizations.Services;
 using Identity.Base.Organizations.Lifecycle;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -103,63 +110,88 @@ public class OrganizationInvitationServiceTests
         acceptance!.OrganizationId.ShouldBe(organization.Id);
         acceptance.WasExistingMember.ShouldBeFalse();
         membershipService.AddedMembershipRequest.ShouldNotBeNull();
-        membershipService.UpdatedMembershipRequest.ShouldBeNull();
+        membershipService.AddedRoleIds.ShouldBeNull();
     }
 
     [Fact]
-    public async Task AcceptAsync_MergesRoles_ForExistingMember()
+    public async Task AcceptAsync_RequestsOnlyInvitedRoles_ForExistingMember()
     {
-        // Arrange
-        var store = new FakeInvitationStore();
-        var membershipService = new FakeMembershipService();
         var (organization, roles) = CreateOrganization();
-        var harness = CreateServiceHarness(
-            store,
-            organization: organization,
-            roles: roles,
-            membershipService: membershipService);
+        var user = new ApplicationUser { Id = Guid.NewGuid(), EmailConfirmed = true, Email = "existing@example.com" };
+        var membership = new OrganizationMembership { OrganizationId = organization.Id, UserId = user.Id };
+        membership.RoleAssignments.Add(new OrganizationRoleAssignment { RoleId = roles[0].Id });
+        var membershipService = new FakeMembershipService { ExistingMembership = membership };
+        var harness = CreateServiceHarness(organization: organization, roles: roles, membershipService: membershipService);
+        var invitation = await harness.Service.CreateAsync(organization.Id, user.Email, [roles[1].Id], null, null);
 
-        var existingMembership = new OrganizationMembership
-        {
-            OrganizationId = organization.Id,
-            UserId = Guid.NewGuid(),
-            RoleAssignments =
-            {
-            new OrganizationRoleAssignment
-            {
-                OrganizationId = organization.Id,
-                UserId = Guid.NewGuid(),
-                RoleId = roles.First().Id,
-                    CreatedAtUtc = DateTimeOffset.UtcNow
-                }
-            }
-        };
+        var acceptance = await harness.Service.AcceptAsync(invitation.Code, user);
 
-        membershipService.ExistingMembership = existingMembership;
-
-        var invitation = await harness.Service.CreateAsync(
-            organization.Id,
-            "existing@example.com",
-            roles.Select(role => role.Id).ToArray(),
-            createdBy: null,
-            expiresInHours: null,
-            CancellationToken.None);
-
-        var existingUser = new ApplicationUser { EmailConfirmed = true, Email = "existing@example.com" };
-        SetCreatedAt(existingUser, invitation.CreatedAtUtc.AddMinutes(-5));
-
-        // Act
-        var acceptance = await harness.Service.AcceptAsync(invitation.Code, existingUser, CancellationToken.None);
-
-        // Assert
-        acceptance.ShouldNotBeNull();
-        acceptance!.WasExistingMember.ShouldBeTrue();
+        acceptance.ShouldNotBeNull().WasExistingMember.ShouldBeTrue();
         membershipService.AddedMembershipRequest.ShouldBeNull();
-        membershipService.UpdatedMembershipRequest.ShouldNotBeNull();
-        membershipService.UpdatedMembershipRequest!.RoleIds!
-            .OrderBy(id => id)
-            .ToArray()
-            .ShouldBe(roles.Select(role => role.Id).OrderBy(id => id).ToArray());
+        membershipService.AddedRoleIds.ShouldBe([roles[1].Id]);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_PreservesConcurrentRoleGrantAndRevocation()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<OrganizationDbContext>().UseSqlite(connection).Options;
+        await using var setup = new OrganizationDbContext(options);
+        await setup.Database.EnsureCreatedAsync();
+        var (organization, roles) = CreateOrganization();
+        var revoked = roles[0];
+        var invited = roles[1];
+        var concurrent = new OrganizationRole { Id = Guid.NewGuid(), OrganizationId = organization.Id, Name = "Concurrent" };
+        var user = new ApplicationUser { Id = Guid.NewGuid(), Email = "member@example.com", EmailConfirmed = true };
+        setup.Organizations.Add(organization);
+        setup.OrganizationRoles.AddRange(revoked, invited, concurrent);
+        setup.OrganizationMemberships.Add(new OrganizationMembership { OrganizationId = organization.Id, UserId = user.Id });
+        setup.OrganizationRoleAssignments.Add(new OrganizationRoleAssignment { OrganizationId = organization.Id, UserId = user.Id, RoleId = revoked.Id });
+        await setup.SaveChangesAsync();
+
+        var pendingChange = new BeforeConsumeTransaction(async token =>
+        {
+            await using var writer = new OrganizationDbContext(options);
+            var oldGrant = await writer.OrganizationRoleAssignments.SingleAsync(row => row.RoleId == revoked.Id, token);
+            writer.OrganizationRoleAssignments.Remove(oldGrant);
+            writer.OrganizationRoleAssignments.Add(new OrganizationRoleAssignment { OrganizationId = organization.Id, UserId = user.Id, RoleId = concurrent.Id });
+            await writer.SaveChangesAsync(token);
+        });
+        var acceptingOptions = new DbContextOptionsBuilder<OrganizationDbContext>().UseSqlite(connection)
+            .AddInterceptors(pendingChange).Options;
+        await using var accepting = new OrganizationDbContext(acceptingOptions);
+        await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var service = new OrganizationInvitationService(new OrganizationInvitationStore(accepting), new FakeOrganizationService(organization),
+            new OrganizationMembershipService(accepting, app), new FakeOrganizationRoleService(roles),
+            NullLogger<OrganizationInvitationService>.Instance, new PassThroughSanitizer(), NullOrganizationLifecycleDispatcher.Instance);
+        var invitation = await service.CreateAsync(organization.Id, user.Email, [invited.Id], null, null);
+        pendingChange.Armed = true;
+
+        var acceptance = await service.AcceptAsync(invitation.Code, user);
+
+        pendingChange.Armed.ShouldBeFalse();
+        acceptance.ShouldNotBeNull().WasExistingMember.ShouldBeTrue();
+        var finalRoles = await setup.OrganizationRoleAssignments.Where(row => row.UserId == user.Id).Select(row => row.RoleId).ToListAsync();
+        finalRoles.Order().ShouldBe(new[] { invited.Id, concurrent.Id }.Order());
+        (await setup.OrganizationInvitations.AnyAsync(row => row.Code == invitation.Code)).ShouldBeFalse();
+    }
+
+    private sealed class BeforeConsumeTransaction(Func<CancellationToken, Task> applyConcurrentChange) : DbTransactionInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
+            TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (Armed)
+            {
+                Armed = false;
+                await applyConcurrentChange(cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     private static (Organization Organization, List<OrganizationRole> Roles) CreateOrganization(Guid? organizationId = null)
@@ -221,12 +253,6 @@ public class OrganizationInvitationServiceTests
             NullOrganizationLifecycleDispatcher.Instance);
 
         return (service, store);
-    }
-
-    private static void SetCreatedAt(ApplicationUser user, DateTimeOffset value)
-    {
-        var property = typeof(ApplicationUser).GetProperty(nameof(ApplicationUser.CreatedAt));
-        property!.SetValue(user, value);
     }
 
     private sealed class FakeInvitationStore : IOrganizationInvitationStore
@@ -385,7 +411,7 @@ public class OrganizationInvitationServiceTests
     {
         public OrganizationMembership? ExistingMembership { get; set; }
         public OrganizationMembershipRequest? AddedMembershipRequest { get; private set; }
-        public OrganizationMembershipUpdateRequest? UpdatedMembershipRequest { get; private set; }
+        public IReadOnlyCollection<Guid>? AddedRoleIds { get; private set; }
 
         public Task<OrganizationMembership> AddMemberAsync(OrganizationMembershipRequest request, CancellationToken cancellationToken = default)
         {
@@ -421,19 +447,14 @@ public class OrganizationInvitationServiceTests
             return Task.FromResult(ExistingMembership);
         }
 
-        public Task<OrganizationMembership> UpdateMembershipAsync(OrganizationMembershipUpdateRequest request, CancellationToken cancellationToken = default)
+        public Task AddRolesAsync(Guid organizationId, Guid userId, IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default)
         {
-            UpdatedMembershipRequest = request;
-            return Task.FromResult(new OrganizationMembership
-            {
-                OrganizationId = request.OrganizationId,
-                UserId = request.UserId,
-                RoleAssignments =
-                {
-                    new OrganizationRoleAssignment { RoleId = request.RoleIds?.FirstOrDefault() ?? Guid.Empty }
-                }
-            });
+            AddedRoleIds = roleIds;
+            return Task.CompletedTask;
         }
+
+        public Task<OrganizationMembership> UpdateMembershipAsync(OrganizationMembershipUpdateRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
 
         public Task RemoveMemberAsync(Guid organizationId, Guid userId, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
