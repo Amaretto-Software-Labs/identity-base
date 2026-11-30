@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -30,6 +31,8 @@ internal static class AdminRoleEndpoints
         var group = endpoints
             .MapGroup("/admin/roles")
             .WithTags("Admin.Roles");
+        group.AddEndpointFilter((context, next) => context.HttpContext.RequestServices
+            .GetRequiredService<AdminMutationAudit>().InvokeAsync(context, next));
 
         group.MapGet("", ListRolesAsync)
             .WithName("AdminListRoles")

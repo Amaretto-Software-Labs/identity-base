@@ -47,6 +47,15 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
         using var response = await client.PutAsJsonAsync($"/admin/users/{id:D}/roles", new { Roles = new[] { "IdentityAdmin" } });
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await assignments.GetUserRoleNamesAsync(id)).ShouldBe(["SupportAgent"]);
+        var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
+        var records = await db.AuditEntries.Where(entry => entry.ActorUserId == id && entry.Action.StartsWith("admin.mutation."))
+            .ToListAsync();
+        var intent = records.Single(entry => entry.Action == "admin.mutation.requested");
+        var outcome = records.Single(entry => entry.Action == "admin.mutation.completed");
+        using var intentData = JsonDocument.Parse(intent.Metadata!);
+        using var outcomeData = JsonDocument.Parse(outcome.Metadata!);
+        outcomeData.RootElement.GetProperty("operationId").GetGuid().ShouldBe(intentData.RootElement.GetProperty("operationId").GetGuid());
+        outcomeData.RootElement.GetProperty("status").GetInt32().ShouldBe(403);
     }
 
     [Fact]

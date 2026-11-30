@@ -46,7 +46,7 @@ public static class AuditEventTypes
     public const string PasswordChanged = "password.changed";
 }
 
-internal sealed class AuditLogger(ILogger<AuditLogger> logger, IHttpContextAccessor http, IEnumerable<IAdminAuditSink> sinks) : IAuditLogger
+internal sealed class AuditLogger(ILogger<AuditLogger> logger, IHttpContextAccessor http, AdminMutationAudit mutations) : IAuditLogger
 {
     public Task LogAsync(string eventType, Guid userId, object? details = null, CancellationToken cancellationToken = default) =>
         WriteAsync(eventType, userId, details, cancellationToken);
@@ -61,17 +61,8 @@ internal sealed class AuditLogger(ILogger<AuditLogger> logger, IHttpContextAcces
         var subject = principal?.FindFirstValue("sub") ?? principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         if (eventType.StartsWith("admin.", StringComparison.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(subject) || principal?.Identity?.IsAuthenticated != true)
-            {
-                throw new InvalidOperationException("Administrative audit requires an authenticated subject.");
-            }
-
-            var identifier = principal.FindFirstValue("service_principal_id") ?? subject;
-            Guid? actor = Guid.TryParse(identifier, out var actorId) ? actorId : null;
-            foreach (var sink in sinks)
-            {
-                await sink.AppendAsync(eventType, subject, actor, target, details, cancellationToken);
-            }
+            var context = http.HttpContext ?? throw new InvalidOperationException("Administrative audit requires a request.");
+            await mutations.AppendAsync(context, eventType, target, details, cancellationToken);
         }
 
         logger.LogInformation("Audit event {EventType} by {ActorSubject} for {TargetId} {@Details}", eventType, subject, target, details);

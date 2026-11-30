@@ -387,6 +387,8 @@ public sealed class ServicePrincipalEndpointTests
         builder.Services.AddScoped<IRoleDbContext>(provider => provider.GetRequiredService<IdentityRolesDbContext>());
         builder.Services.AddScoped<ServicePrincipalService>();
         builder.Services.AddSingleton(auditLogger);
+        builder.Services.AddScoped<AdminMutationAudit>();
+        builder.Services.AddSingleton(Substitute.For<IAdminAuditSink>());
         builder.Services.AddSingleton(Substitute.For<IOpenIddictApplicationManager>());
         builder.Services.AddSingleton(Substitute.For<IOpenIddictTokenManager>());
         builder.Services.AddSingleton<IPasswordHasher<ServicePrincipalCredential>, PasswordHasher<ServicePrincipalCredential>>();

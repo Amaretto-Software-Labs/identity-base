@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -47,6 +48,8 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         var group = endpoints
             .MapGroup("/admin/users")
             .WithTags("Admin.Users");
+        group.AddEndpointFilter((context, next) => context.HttpContext.RequestServices
+            .GetRequiredService<AdminMutationAudit>().InvokeAsync(context, next));
 
         group.MapGet("", ListUsersAsync)
             .WithName("AdminListUsers")

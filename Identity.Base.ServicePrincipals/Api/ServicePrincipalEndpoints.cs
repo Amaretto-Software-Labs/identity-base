@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Identity.Base.Abstractions.Pagination;
 using Identity.Base.Admin.Configuration;
 using Identity.Base.Extensions;
@@ -19,6 +20,8 @@ internal static class ServicePrincipalEndpoints
     public static RouteGroupBuilder MapServicePrincipalEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/admin/service-principals").WithTags("Admin.ServicePrincipals");
+        group.AddEndpointFilter((context, next) => context.HttpContext.RequestServices
+            .GetRequiredService<AdminMutationAudit>().InvokeAsync(context, next));
         group.MapGet("", ListAsync).RequireAuthorization(p => p.RequireAdminPermission(ServicePrincipalPermissions.Read));
         group.MapGet("/{id:guid}", GetAsync).RequireAuthorization(p => p.RequireAdminPermission(ServicePrincipalPermissions.Read));
         group.MapPost("", CreateAsync).RequireAuthorization(p => p.RequireAdminPermission(ServicePrincipalPermissions.Create));

@@ -437,6 +437,7 @@ public sealed class IdentityBaseBuilder
             .ValidateOnStart();
         Services.AddSingleton<AccountRequestLimit>();
         Services.AddHttpContextAccessor();
+        Services.AddScoped<AdminMutationAudit>();
         Services.AddScoped<IAuditLogger, AuditLogger>();
         Services.AddOptions<LifecycleHookOptions>();
         Services.AddScoped<IUserLifecycleHookDispatcher, UserLifecycleHookDispatcher>();
