@@ -175,6 +175,28 @@ public class OrganizationRoleServiceTests
     }
 
     [Fact]
+    public async Task UpdatePermissionsAsync_RejectsMixedGrantWithoutChangingStoredPermissions()
+    {
+        await using var context = CreateContext(out var organization);
+        await using var catalog = CreateRoleContext();
+        var service = CreateService(context, catalog);
+        var role = await service.CreateAsync(new OrganizationRoleCreateRequest
+        {
+            OrganizationId = organization.Id,
+            Name = "Team lead"
+        });
+        var memberRead = UserOrganizationPermissions.OrganizationMembersRead;
+        catalog.Permissions.AddRange(new Permission { Name = memberRead }, new Permission { Name = "identity.admin" });
+        await catalog.SaveChangesAsync();
+        await service.UpdatePermissionsAsync(role.Id, organization.Id, [memberRead]);
+
+        await Should.ThrowAsync<ArgumentException>(() =>
+            service.UpdatePermissionsAsync(role.Id, organization.Id, [memberRead, "identity.admin"]));
+
+        (await service.GetPermissionsAsync(role.Id, organization.Id)).Explicit.ShouldBe([memberRead]);
+    }
+
+    [Fact]
     public async Task UpdatePermissionsAsync_ReplacesExplicitAssignments()
     {
         await using var context = CreateContext(out var organization);
@@ -219,7 +241,7 @@ public class OrganizationRoleServiceTests
 
         await context.SaveChangesAsync();
 
-        var service = CreateService(context, roleContext);
+        var service = CreateService(context, roleContext, "user.organizations.roles.audit");
 
         await service.UpdatePermissionsAsync(role.Id, organization.Id, new[] { UserOrganizationPermissions.OrganizationRolesManage, "user.organizations.roles.audit" });
 
@@ -255,7 +277,7 @@ public class OrganizationRoleServiceTests
     }
 
     [Fact]
-    public async Task UpdatePermissionsAsync_AllowsLegacyCatalogPermissionNames()
+    public async Task UpdatePermissionsAsync_RejectsCatalogPermissionOutsideOrganizationAllowlist()
     {
         await using var context = CreateContext(out var organization);
         await using var roleContext = CreateRoleContext();
@@ -277,10 +299,11 @@ public class OrganizationRoleServiceTests
 
         var service = CreateService(context, roleContext);
 
-        await service.UpdatePermissionsAsync(role.Id, organization.Id, new[] { "Reports Read" });
+        await Should.ThrowAsync<ArgumentException>(() =>
+            service.UpdatePermissionsAsync(role.Id, organization.Id, ["Reports Read"]));
 
         var permissions = await service.GetPermissionsAsync(role.Id, organization.Id);
-        permissions.Explicit.ShouldBe(new[] { "Reports Read" });
+        permissions.Explicit.ShouldBeEmpty();
     }
 
     private static OrganizationDbContext CreateContext(out Organization organization)
@@ -310,9 +333,10 @@ public class OrganizationRoleServiceTests
         return new IdentityRolesDbContext(options);
     }
 
-    private static OrganizationRoleService CreateService(OrganizationDbContext context, IdentityRolesDbContext roleContext)
+    private static OrganizationRoleService CreateService(OrganizationDbContext context, IdentityRolesDbContext roleContext, params string[] additionalPermissions)
     {
         var options = Microsoft.Extensions.Options.Options.Create(new OrganizationRoleOptions());
+        options.Value.AssignablePermissions.AddRange(additionalPermissions);
         return new OrganizationRoleService(context, roleContext, options, NullLogger<OrganizationRoleService>.Instance);
     }
 }

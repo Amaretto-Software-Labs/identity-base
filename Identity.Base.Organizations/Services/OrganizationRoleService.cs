@@ -320,7 +320,7 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             return names.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        var effective = MapNames(effectiveIds, nameById, _logger, roleId);
+        var effective = MapNames(effectiveIds, nameById, _logger, roleId).Where(_options.CanGrantPermission).ToArray();
         var explicitNames = MapNames(explicitIds, nameById, _logger, roleId);
 
         return new OrganizationRolePermissionSet(effective, explicitNames);
@@ -388,6 +388,11 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             if (missing.Count > 0)
             {
                 throw new KeyNotFoundException($"Unknown permissions: {string.Join(", ", missing)}");
+            }
+
+            if (knownPermissions.Any(permission => !_options.CanGrantPermission(permission.Name)))
+            {
+                throw new ArgumentException("One or more permissions cannot be granted by an organization role.", nameof(permissions));
             }
 
             foreach (var name in desiredNames)

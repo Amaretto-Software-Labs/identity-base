@@ -508,6 +508,15 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
         });
         updatePermissions.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
+        var rejected = await client.PutAsJsonAsync($"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}/permissions", new
+        {
+            Permissions = new[] { "users.read" }
+        });
+        rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var unchanged = await client.GetFromJsonAsync<OrganizationRolePermissionsResponse>(
+            $"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}/permissions", JsonOptions);
+        unchanged!.Explicit.ShouldBe(new[] { "user.organizations.members.read" });
+
         var deleteResponse = await client.DeleteAsync($"/users/me/organizations/{organizationId:D}/roles/{createdRole.Id}");
         deleteResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }

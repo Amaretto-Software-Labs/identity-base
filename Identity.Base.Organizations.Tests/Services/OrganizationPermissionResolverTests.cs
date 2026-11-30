@@ -40,6 +40,21 @@ public class OrganizationPermissionResolverTests
     }
 
     [Fact]
+    public async Task StoredPlatformPermissionOnOrganizationRoleGrantsNoAuthority()
+    {
+        await using var organizations = CreateOrganizationDbContext();
+        await using var roles = CreateRoleDbContext();
+        var organizationId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        await SeedOrganizationGraphAsync(organizations, roles, organizationId, userId, "identity.admin");
+
+        var resolver = new OrganizationPermissionResolver(
+            organizations, new StubRoleAssignmentService([]), roleDbContext: roles);
+
+        (await resolver.GetPermissionsAsync(organizationId, userId)).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GetOrganizationPermissionsAsync_ReturnsEmpty_WhenMembershipMissing()
     {
         await using var organizationContext = CreateOrganizationDbContext();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Identity.Base.Organizations.Authorization;
 
 namespace Identity.Base.Organizations.Options;
 
@@ -13,6 +14,20 @@ public sealed class OrganizationRoleOptions
     public int NameMaxLength { get; set; } = 128;
 
     public int DescriptionMaxLength { get; set; } = 512;
+
+    /// <summary>Catalog permissions that an organization role may grant to its members.</summary>
+    public List<string> AssignablePermissions { get; set; } =
+    [
+        UserOrganizationPermissions.OrganizationsRead,
+        UserOrganizationPermissions.OrganizationsManage,
+        UserOrganizationPermissions.OrganizationMembersRead,
+        UserOrganizationPermissions.OrganizationMembersManage,
+        UserOrganizationPermissions.OrganizationRolesRead,
+        UserOrganizationPermissions.OrganizationRolesManage
+    ];
+
+    internal bool CanGrantPermission(string name) =>
+        AssignablePermissions.Contains(name, StringComparer.OrdinalIgnoreCase);
 
     public List<OrganizationRoleDefinitionOptions> DefaultRoles { get; set; } =
     [

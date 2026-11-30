@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using OpenIddict.Server;
 
 namespace Identity.Base.Roles.Configuration;
 
@@ -30,6 +31,8 @@ public static class ServiceCollectionExtensions
             .Validate(o => o.Definitions.All(d => !string.IsNullOrWhiteSpace(d.Name)), "Permission definitions must include a name.")
             .ValidateOnStart();
 
+        services.TryAdd(GlobalPermissionScopeFilter.Descriptor.ServiceDescriptor);
+        services.Configure<OpenIddictServerOptions>(options => options.Handlers.Add(GlobalPermissionScopeFilter.Descriptor));
         services.TryAddScoped<IRoleSeeder, RoleSeeder>();
         services.TryAddScoped<IRoleAssignmentService, RoleAssignmentService>();
         services.TryAddScoped<IPermissionResolver, CompositePermissionResolver>();

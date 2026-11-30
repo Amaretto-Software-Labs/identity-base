@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Identity.Base.Identity;
+using Identity.Base.Roles.Services;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
 using Identity.Base.Organizations.Services;
@@ -170,6 +171,31 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
 
         // Assert: middleware denies due to missing org:memberships claim in the original token
         meResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RefreshToken_DropsAdminPermissionAfterAssignmentIsRevoked()
+    {
+        const string email = "refresh-revoked-admin@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
+        var roles = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
+        await roles.AssignRolesAsync(user!.Id, ["IdentityAdmin"]);
+        var tokens = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.admin");
+
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        using var before = await client.GetAsync("/admin/organizations");
+        before.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await roles.AssignRolesAsync(user.Id, []);
+        client.DefaultRequestHeaders.Authorization = null;
+        var renewed = await RefreshTokenAsync(client, tokens.RefreshToken!);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", renewed.AccessToken);
+        using var after = await client.GetAsync("/admin/organizations");
+        after.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
 
     [Fact]
