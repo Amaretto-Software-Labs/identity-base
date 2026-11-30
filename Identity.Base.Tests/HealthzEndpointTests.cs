@@ -293,6 +293,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
             services.PostConfigure<PermissionCatalogOptions>(options =>
             {
                 options.Definitions.Clear();
+                options.Definitions.Add(new PermissionDefinition { Name = "identity.admin", Description = "Request the Identity administration scope" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.read", Description = "View user directory" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.create", Description = "Create users" });
                 options.Definitions.Add(new PermissionDefinition { Name = "users.update", Description = "Update user profiles" });
@@ -341,6 +342,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                     Description = "Full admin",
                     Permissions = new List<string>
                     {
+                        "identity.admin",
                         "users.read",
                         "users.create",
                         "users.update",
@@ -367,6 +369,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                     Description = "Support staff",
                     Permissions = new List<string>
                     {
+                        "identity.admin",
                         "users.read",
                         "users.update",
                         "users.lock",

@@ -54,6 +54,17 @@ public class OrganizationAdditionalPermissionSourceTests
         }
     }
 
+    [Fact]
+    public async Task OrganizationClaimSourceOmitsReservedGrantsFromCustomResolvers()
+    {
+        var accessor = new OrganizationContextAccessor();
+        var resolver = new StubPermissionResolver(["Identity.Admin", "reports.read identity.admin", "user.organizations.read"]);
+        var source = new OrganizationAdditionalPermissionSource(accessor, resolver);
+        using var scope = accessor.BeginScope(new OrganizationContext(Guid.NewGuid(), null, "acme", "Acme", OrganizationMetadata.Empty));
+
+        (await source.GetAdditionalPermissionsAsync(Guid.NewGuid())).ShouldBe(["user.organizations.read"]);
+    }
+
     private sealed class StubPermissionResolver : IOrganizationPermissionResolver
     {
         private readonly IReadOnlyList<string> _permissions;

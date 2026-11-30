@@ -288,12 +288,13 @@ public partial class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
         var (actorId, _) = await CreateAdminUserAndTokenAsync(email, password);
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IRoleDbContext>();
-        var permissions = await db.Permissions.Where(item => item.Name == "roles.manage" || item.Name == "users.read" || item.Name == "users.lock")
+        var permissions = await db.Permissions.Where(item => item.Name == "roles.manage" || item.Name == "users.read" || item.Name == "users.lock" || item.Name == "identity.admin")
             .ToDictionaryAsync(item => item.Name);
         var editor = new Role { Name = "ScopedCatalogEditor" };
         var other = new Role { Name = "LockOperators" };
         db.Roles.AddRange(editor, other);
         db.RolePermissions.AddRange(
+            new RolePermission { RoleId = editor.Id, PermissionId = permissions["identity.admin"].Id },
             new RolePermission { RoleId = editor.Id, PermissionId = permissions["roles.manage"].Id },
             new RolePermission { RoleId = editor.Id, PermissionId = permissions["users.read"].Id },
             new RolePermission { RoleId = other.Id, PermissionId = permissions["users.lock"].Id });
@@ -335,7 +336,7 @@ public partial class AdminRoleEndpointsTests : IClassFixture<IdentityApiFactory>
         edited.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
         (await db.RolePermissions.Where(grant => grant.RoleId == editor.Id).Select(grant => grant.Permission.Name)
-            .OrderBy(name => name).ToArrayAsync()).ShouldBe(["roles.manage", "users.read"]);
+            .OrderBy(name => name).ToArrayAsync()).ShouldBe(["identity.admin", "roles.manage", "users.read"]);
         using var allowed = await client.PutAsJsonAsync(url, new { other.ConcurrencyStamp, Permissions = new[] { "users.read", "users.lock" } });
         allowed.StatusCode.ShouldBe(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
     }

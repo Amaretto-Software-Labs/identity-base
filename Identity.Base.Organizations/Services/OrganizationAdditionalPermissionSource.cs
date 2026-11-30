@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Identity.Base.Organizations.Abstractions;
+using Identity.Base.Organizations.Options;
 using Identity.Base.Roles.Services;
 
 namespace Identity.Base.Organizations.Services;
@@ -37,6 +38,6 @@ public sealed class OrganizationAdditionalPermissionSource : IAdditionalPermissi
             .GetOrganizationPermissionsAsync(context.OrganizationId.Value, userId, cancellationToken)
             .ConfigureAwait(false);
 
-        return permissions;
+        return permissions.Where(name => !OrganizationRoleOptions.ContainsReservedPermission(name)).ToArray();
     }
 }

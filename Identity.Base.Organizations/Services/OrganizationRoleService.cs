@@ -5,6 +5,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Identity.Base.Abstractions;
 using Identity.Base.Abstractions.Pagination;
 using Identity.Base.Extensions;
 using Identity.Base.Organizations.Abstractions;
@@ -359,7 +360,8 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
         }
 
         var effective = MapNames(effectiveIds, nameById, _logger, roleId).Where(_options.CanGrantPermission).ToArray();
-        var explicitNames = MapNames(explicitIds, nameById, _logger, roleId);
+        var explicitNames = MapNames(explicitIds, nameById, _logger, roleId)
+            .Where(name => !OrganizationRoleOptions.ContainsReservedPermission(name)).ToArray();
 
         return new OrganizationRolePermissionSet(effective, explicitNames);
     }
@@ -431,6 +433,11 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             .Select(name => name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        if (desiredNames.Any(OrganizationRoleOptions.ContainsReservedPermission))
+        {
+            throw new ArgumentException($"{IdentityAdminScope.Name} is reserved for global roles.", nameof(permissions));
+        }
 
         var desiredIds = new HashSet<Guid>();
         if (desiredNames.Count > 0)

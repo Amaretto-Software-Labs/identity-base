@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Identity.Base.Abstractions;
 using Identity.Base.Abstractions.Pagination;
 using Identity.Base.Identity;
 using Identity.Base.Organizations.Abstractions;
@@ -124,7 +125,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
     [Fact]
     public async Task Admin_ReadOnly_Role_Cannot_Manage_Organizations()
     {
-        var roleName = await EnsureRoleWithPermissionsAsync($"OrgReadOnlyAdmin-{Guid.NewGuid():N}", AdminOrganizationPermissions.OrganizationsRead);
+        var roleName = await EnsureRoleWithPermissionsAsync($"OrgReadOnlyAdmin-{Guid.NewGuid():N}", IdentityAdminScope.Name, AdminOrganizationPermissions.OrganizationsRead);
         var (_, token) = await CreateAdminUserAndTokenAsync("admin-readonly@example.com", "AdminPass!2345", includeAdminScope: true, roleNames: new[] { roleName });
 
         using var client = CreateAuthorizedClient(token);
@@ -909,6 +910,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
 
         var roleName = await EnsureRoleWithPermissionsAsync(
             $"OrgMemberManager-{Guid.NewGuid():N}",
+            IdentityAdminScope.Name,
             AdminOrganizationPermissions.OrganizationsRead,
             AdminOrganizationPermissions.OrganizationMembersRead,
             AdminOrganizationPermissions.OrganizationMembersManage,
@@ -947,6 +949,7 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
 
         var roleName = await EnsureRoleWithPermissionsAsync(
             $"OrgRoleManager-{Guid.NewGuid():N}",
+            IdentityAdminScope.Name,
             AdminOrganizationPermissions.OrganizationsRead,
             AdminOrganizationPermissions.OrganizationRolesRead,
             AdminOrganizationPermissions.OrganizationRolesManage);

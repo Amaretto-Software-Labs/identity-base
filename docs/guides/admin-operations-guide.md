@@ -15,7 +15,7 @@ This guide walks operators through enabling and using the Identity Base admin su
 ## 2. Configuration Checklist
 1. **Roles & Permissions**
    - Define admin-facing permissions under `Permissions:Definitions` in configuration.
-   - Verify `Roles:Definitions` maps each role to the required permission set (e.g., `identity.admin` role includes `users.*` and `roles.*`).
+   - Grant the reserved `identity.admin` permission to global roles that use the admin API. Assign each role the endpoint permissions it needs. In the reference host, `SupportAgent` can request the admin scope and still has only its four user-management permissions.
    - Set `Roles:DefaultAdminRoles` to assign the admin role automatically when you seed or create an administrator.
    - Tune diagnostic logging thresholds via `Identity:Admin:Diagnostics:SlowQueryThreshold` (defaults to `00:00:00.500`).
 

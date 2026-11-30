@@ -200,6 +200,32 @@ public class OrganizationRoleServiceTests
     }
 
     [Fact]
+    public async Task ReservedGrantIsNeitherWritableNorVisibleOnOrganizationRoles()
+    {
+        await using var db = CreateContext(out var organization);
+        await using var catalog = CreateRoleContext();
+        var service = CreateService(db, catalog, "identity.admin");
+        var role = await service.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organization.Id, Name = "Owner" });
+        var reserved = new Permission { Name = "Identity.Admin" };
+        catalog.Permissions.Add(reserved);
+        await catalog.SaveChangesAsync();
+
+        await Should.ThrowAsync<ArgumentException>(() =>
+            service.UpdatePermissionsAsync(role.Id, organization.Id, [reserved.Name]));
+        db.OrganizationRolePermissions.ShouldBeEmpty();
+
+        db.OrganizationRolePermissions.Add(new OrganizationRolePermission
+        {
+            Id = Guid.NewGuid(), OrganizationId = organization.Id, RoleId = role.Id, PermissionId = reserved.Id
+        });
+        await db.SaveChangesAsync();
+        var permissions = await service.GetPermissionsAsync(role.Id, organization.Id);
+        permissions.Explicit.ShouldBeEmpty();
+        permissions.Effective.ShouldBeEmpty();
+        db.OrganizationRolePermissions.ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task DelegatedPermissionUpdate_PreservesGrantAddedDuringAuthorization()
     {
         await using var db = CreateContext(out var organization);

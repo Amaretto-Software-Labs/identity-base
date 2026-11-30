@@ -36,7 +36,12 @@ public static class ServiceCollectionExtensions
         services.AddOptions<OrganizationOptions>()
             .BindConfiguration("Organizations");
         services.AddOptions<OrganizationRoleOptions>()
-            .BindConfiguration("Organizations:RoleOptions");
+            .BindConfiguration("Organizations:RoleOptions")
+            .Validate(options => !options.AssignablePermissions.Any(OrganizationRoleOptions.ContainsReservedPermission),
+                $"{IdentityAdminScope.Name} is reserved for global roles and cannot be included in Organizations:RoleOptions:AssignablePermissions.")
+            .Validate(options => !options.HasReservedSeedGrant(),
+                $"{IdentityAdminScope.Name} is reserved for global roles and cannot be included in an organization default role.")
+            .ValidateOnStart();
         services.AddOptions<OrganizationAuthorizationOptions>()
             .BindConfiguration("Organizations:Authorization");
         services.AddOptions<LifecycleHookOptions>();

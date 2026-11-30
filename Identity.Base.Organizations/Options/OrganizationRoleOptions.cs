@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Identity.Base.Abstractions;
 using Identity.Base.Organizations.Authorization;
 
 namespace Identity.Base.Organizations.Options;
@@ -27,7 +28,16 @@ public sealed class OrganizationRoleOptions
     ];
 
     internal bool CanGrantPermission(string name) =>
-        AssignablePermissions.Contains(name, StringComparer.OrdinalIgnoreCase);
+        !ContainsReservedPermission(name) && AssignablePermissions.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    // Permission claims can contain several identifiers. Legacy catalog entries
+    // must not introduce the reserved grant when a consumer splits a claim.
+    internal static bool ContainsReservedPermission(string? name) =>
+        name?.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains(IdentityAdminScope.Name, StringComparer.OrdinalIgnoreCase) == true;
+
+    internal bool HasReservedSeedGrant() =>
+        DefaultRoles?.Any(role => role.Permissions?.Any(ContainsReservedPermission) == true) == true;
 
     public List<OrganizationRoleDefinitionOptions> DefaultRoles { get; set; } =
     [

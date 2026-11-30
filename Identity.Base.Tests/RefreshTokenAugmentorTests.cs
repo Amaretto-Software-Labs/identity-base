@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
+using OpenIddict.Validation;
 using Shouldly;
 using Xunit;
 using Identity.Base.Tests.Organizations;
@@ -209,7 +210,12 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
         var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
         var roles = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
         await roles.AssignRolesAsync(user!.Id, ["IdentityAdmin"]);
-        var tokens = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.admin");
+        var tokens = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.api identity.admin");
+
+        var validator = scope.ServiceProvider.GetRequiredService<OpenIddictValidationService>();
+        var granted = await validator.ValidateAccessTokenAsync(tokens.AccessToken);
+        granted.HasScope("identity.admin").ShouldBeTrue();
+        granted.GetAudiences().ShouldContain("identity.admin");
 
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
@@ -219,6 +225,9 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
         await roles.AssignRolesAsync(user.Id, []);
         client.DefaultRequestHeaders.Authorization = null;
         var renewed = await RefreshTokenAsync(client, tokens.RefreshToken!);
+        var downgraded = await validator.ValidateAccessTokenAsync(renewed.AccessToken!);
+        downgraded.HasScope("identity.admin").ShouldBeFalse();
+        downgraded.GetAudiences().ShouldNotContain("identity.admin");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", renewed.AccessToken);
         using var after = await client.GetAsync("/admin/organizations");
         after.StatusCode.ShouldBe(HttpStatusCode.Forbidden);

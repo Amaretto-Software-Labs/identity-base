@@ -297,6 +297,7 @@ public sealed class IdentityBaseBuilder
 
     private void ConfigureOpenIddict()
     {
+        GlobalPermissionScopeFilter.Register(Services);
         Services.AddOpenIddict()
             .AddCore(options =>
             {

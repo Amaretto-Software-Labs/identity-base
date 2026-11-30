@@ -1,3 +1,4 @@
+using Identity.Base.Abstractions;
 using Identity.Base.Identity;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
@@ -52,6 +53,11 @@ public sealed class OrganizationRoleSeeder
 
     private async Task SeedConfiguredRolesAsync(CancellationToken cancellationToken)
     {
+        if (_options.HasReservedSeedGrant())
+        {
+            throw new InvalidOperationException($"{IdentityAdminScope.Name} is reserved for global roles and cannot be seeded on an organization role.");
+        }
+
         var definitions = (_options.DefaultRoles ?? new List<OrganizationRoleDefinitionOptions>())
             .Where(definition => !string.IsNullOrWhiteSpace(definition.Name))
             .Select(definition => NormalizeDefinition(definition))

@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Identity;
 using OpenIddict.Abstractions;
 using Xunit;
@@ -211,12 +212,12 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         callback.ContainsKey("code").ShouldBeFalse();
     }
 
-    [Fact]
-    public async Task Refresh_RemovesAudienceThatOnlyTheRevokedScopeGranted()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Refresh_RechecksUserAndClientAdminGrants(bool revokeClientPermission)
     {
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.Configure<global::Identity.Base.Roles.Options.RoleConfigurationOptions>(options =>
-                options.RequiredGlobalPermissionByScope["identity.admin"] = "roles.manage")));
+        using var factory = CreateIsolatedHost();
         const string email = "refresh-resources@example.com";
         const string password = "StrongPass!2345";
         await SeedUserAsync(email, password, confirmEmail: true, factory);
@@ -227,10 +228,14 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
             JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(token.Split('.')[1]));
 
         using var original = ReadToken(tokens.AccessToken);
+        original.RootElement.GetProperty("scope").GetString()!.Split(' ').ShouldContain("identity.admin");
         original.RootElement.GetProperty("aud").EnumerateArray().Select(value => value.GetString())
             .ShouldContain("identity.admin");
 
-        await AssignRoleAsync(email, "StandardUser", factory);
+        if (revokeClientPermission)
+            await RemoveClientAdminScopeAsync(factory);
+        else
+            await AssignRoleAsync(email, "StandardUser", factory);
         using var client = factory.CreateClient();
         using var response = await client.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -244,15 +249,18 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         refreshed.RootElement.GetProperty("scope").GetString()!.Split(' ').ShouldNotContain("identity.admin");
     }
 
-    [Fact]
-    public async Task AuthorizationCodeFlow_AddsPermissionsClaimToAccessToken()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CodeExchange_PreservesProductAccessAndRechecksClientAdminGrant(bool revokeClientPermission)
     {
+        using var factory = CreateIsolatedHost();
         const string email = "authorize-permissions@example.com";
         const string password = "StrongPass!2345";
-        await SeedUserAsync(email, password, confirmEmail: true);
-        await AssignRoleAsync(email, "IdentityAdmin");
+        await SeedUserAsync(email, password, confirmEmail: true, factory);
+        await AssignRoleAsync(email, "IdentityAdmin", factory);
 
-        using var client = await CreateAuthenticatedClientAsync(email, password);
+        using var client = await CreateAuthenticatedClientAsync(email, password, factory);
 
         var pkce = PkceData.Create();
         var state = Guid.NewGuid().ToString("N");
@@ -278,6 +286,8 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         var code = query[OpenIddictConstants.Parameters.Code].ToString();
         code.ShouldNotBeNull();
 
+        if (revokeClientPermission) await RemoveClientAdminScopeAsync(factory);
+
         using var tokenRequest = new FormUrlEncodedContent(new Dictionary<string, string?>
         {
             [OpenIddictConstants.Parameters.GrantType] = OpenIddictConstants.GrantTypes.AuthorizationCode,
@@ -300,6 +310,12 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         var payload = Encoding.UTF8.GetString(JwtTestUtilities.Base64UrlDecode(parts[1]));
         using var tokenJson = JsonDocument.Parse(payload);
 
+        var jwt = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(accessToken);
+        var scopes = tokenJson.RootElement.GetProperty("scope").GetString()!.Split(' ');
+        scopes.ShouldContain("identity.api");
+        scopes.Contains("identity.admin").ShouldBe(!revokeClientPermission);
+        jwt.Audiences.ShouldContain("identity.api");
+        jwt.Audiences.Contains("identity.admin").ShouldBe(!revokeClientPermission);
         tokenJson.RootElement.TryGetProperty("identity.permissions", out var permissionsProperty).ShouldBeTrue();
         var permissions = permissionsProperty.GetString();
         permissions.ShouldNotBeNull();
@@ -368,6 +384,25 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
 
         using var logoutResponse = await client.PostAsync("/auth/logout", new StringContent(string.Empty));
         logoutResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    private WebApplicationFactory<Program> CreateIsolatedHost()
+    {
+        var database = $"InMemory:ClientScope-{Guid.NewGuid():N}";
+        return _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Primary"] = database })));
+    }
+
+    private static async Task RemoveClientAdminScopeAsync(WebApplicationFactory<Program> factory)
+    {
+        using var scope = factory.Services.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        var app = await manager.FindByClientIdAsync("spa-client");
+        app.ShouldNotBeNull();
+        var descriptor = new OpenIddictApplicationDescriptor();
+        await manager.PopulateAsync(descriptor, app);
+        descriptor.Permissions.Remove(OpenIddictConstants.Permissions.Prefixes.Scope + "identity.admin").ShouldBeTrue();
+        await manager.UpdateAsync(app, descriptor);
     }
 
     private async Task SeedUserAsync(string email, string password, bool confirmEmail, WebApplicationFactory<Program>? factory = null)

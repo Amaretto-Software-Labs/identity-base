@@ -1,3 +1,4 @@
+using Identity.Base.Abstractions;
 using Identity.Base.Admin.Authorization;
 using Identity.Base.OpenIddict;
 using Identity.Base.Roles.Options;
@@ -39,6 +40,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IPasswordHasher<ServicePrincipalCredential>, PasswordHasher<ServicePrincipalCredential>>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IClientCredentialsPrincipalProvider, ServicePrincipalPrincipalProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IManagedClientCredentialsClientResolver, ServicePrincipalPrincipalProvider>());
+        services.TryAddScoped<IServicePrincipalAdminScopeGrant, ServicePrincipalPrincipalProvider>();
         services.PostConfigure<PermissionCatalogOptions>(AddPermissionDefinitions);
         services.Configure<OpenIddictValidationOptions>(options => options.EnableTokenEntryValidation = true);
 

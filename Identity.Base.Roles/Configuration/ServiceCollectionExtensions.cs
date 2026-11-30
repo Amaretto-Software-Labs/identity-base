@@ -9,7 +9,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using OpenIddict.Server;
+using Identity.Base.OpenIddict;
+using Identity.Base.OpenIddict.Handlers;
 
 namespace Identity.Base.Roles.Configuration;
 
@@ -24,6 +25,9 @@ public static class ServiceCollectionExtensions
         services.AddOptions<RoleConfigurationOptions>()
             .Bind(configuration.GetSection(RoleConfigurationOptions.SectionName))
             .Validate(o => o.Definitions.All(d => !string.IsNullOrWhiteSpace(d.Name)), "Role definitions must include a name.")
+            .Validate(o => !o.RequiredGlobalPermissionByScope.TryGetValue(IdentityAdminScope.Name, out var permission)
+                || string.Equals(permission, IdentityAdminScope.Name, StringComparison.OrdinalIgnoreCase),
+                "The identity.admin scope requires the identity.admin global permission.")
             .ValidateOnStart();
 
         services.AddOptions<PermissionCatalogOptions>()
@@ -31,8 +35,8 @@ public static class ServiceCollectionExtensions
             .Validate(o => o.Definitions.All(d => !string.IsNullOrWhiteSpace(d.Name)), "Permission definitions must include a name.")
             .ValidateOnStart();
 
-        services.TryAdd(GlobalPermissionScopeFilter.Descriptor.ServiceDescriptor);
-        services.Configure<OpenIddictServerOptions>(options => options.Handlers.Add(GlobalPermissionScopeFilter.Descriptor));
+        services.TryAddScoped<IGlobalUserScopePolicy, GlobalUserScopePolicy>();
+        GlobalPermissionScopeFilter.Register(services);
         services.TryAddScoped<global::Identity.Base.Logging.AdminMutationAudit>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<global::Identity.Base.Logging.IAdminAuditSink, Infrastructure.AdminAuditSink>());
         services.TryAddScoped<IRoleSeeder, RoleSeeder>();
