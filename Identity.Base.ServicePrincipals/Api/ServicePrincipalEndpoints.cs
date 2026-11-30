@@ -236,6 +236,7 @@ internal static class ServicePrincipalEndpoints
             return Results.Ok(new ServicePrincipalRolesResponse(roles));
         }
         catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (DbUpdateConcurrencyException) { return ConcurrentModificationConflict(); }
         catch (InvalidOperationException exception)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["roles"] = [exception.Message] });

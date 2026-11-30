@@ -545,6 +545,10 @@ namespace Identity.Base.Admin.Features.AdminUsers;
                 return createResult is { Succeeded: false } ? Results.ValidationProblem(createResult.ToDictionary()) : Results.Forbid();
             }
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("A requested role changed before assignment.", statusCode: StatusCodes.Status409Conflict);
+        }
         catch (LifecycleHookRejectedException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
@@ -1038,6 +1042,10 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             {
                 return Results.Forbid();
             }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("A requested role changed before assignment.", statusCode: StatusCodes.Status409Conflict);
         }
         catch (LifecycleHookRejectedException exception)
         {

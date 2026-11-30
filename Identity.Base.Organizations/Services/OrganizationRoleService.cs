@@ -184,12 +184,13 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             await using var transaction = _dbContext.Database.IsRelational()
                 ? await _dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
                 : null;
+            using var lease = await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken);
             if (!await authorize(cancellationToken))
             {
                 return false;
             }
 
-            await DeleteAsync(roleId, organizationId, cancellationToken);
+            await DeleteCoreAsync(roleId, organizationId, cancellationToken);
             if (transaction is not null)
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -199,6 +200,12 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
     }
 
     public async Task DeleteAsync(Guid roleId, Guid organizationId, CancellationToken cancellationToken = default)
+    {
+        using var lease = await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken);
+        await DeleteCoreAsync(roleId, organizationId, cancellationToken);
+    }
+
+    private async Task DeleteCoreAsync(Guid roleId, Guid organizationId, CancellationToken cancellationToken)
     {
         if (roleId == Guid.Empty)
         {
@@ -210,7 +217,13 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             throw new ArgumentException("Organization identifier is required.", nameof(organizationId));
         }
 
-        var role = await _dbContext.OrganizationRoles
+        var roles = _dbContext.OrganizationRoles.AsQueryable();
+        if (!_dbContext.Database.IsRelational())
+        {
+            // InMemory cascades only dependents that EF has loaded.
+            roles = roles.Include(role => role.RolePermissions).Include(role => role.RoleAssignments);
+        }
+        var role = await roles
             .FirstOrDefaultAsync(entity => entity.Id == roleId, cancellationToken)
             .ConfigureAwait(false);
 
@@ -388,6 +401,8 @@ public sealed class OrganizationRoleService : IOrganizationRoleService
             return false;
         }
 
+        // A pending update must recheck role existence after any guarded deletion finishes.
+        using var lease = await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken);
         var organization = await _dbContext.Organizations
             .FirstOrDefaultAsync(entity => entity.Id == organizationId, cancellationToken)
             .ConfigureAwait(false);

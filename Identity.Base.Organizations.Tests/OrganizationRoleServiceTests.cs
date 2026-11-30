@@ -1,5 +1,6 @@
 using System.Linq;
 using Shouldly;
+using Identity.Base.Data;
 using Identity.Base.Organizations.Abstractions;
 using Identity.Base.Organizations.Authorization;
 using Identity.Base.Organizations.Data;
@@ -223,6 +224,57 @@ public class OrganizationRoleServiceTests
 
         applied.ShouldBeTrue();
         (await service.GetPermissionsAsync(role.Id, organization.Id)).Explicit.ShouldBe([manage.Name]);
+    }
+
+    [Fact]
+    public async Task InMemoryDelegatedDeletion_SerializesPermissionWritesAndRemovesStoredGrants()
+    {
+        var dbOptions = new DbContextOptionsBuilder<OrganizationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var deletingDb = new OrganizationDbContext(dbOptions);
+        await using var editingDb = new OrganizationDbContext(dbOptions);
+        await using var catalog = CreateRoleContext();
+        var organization = new Organization { Id = Guid.NewGuid(), Slug = "delete-test", DisplayName = "Delete test" };
+        editingDb.Organizations.Add(organization);
+        await editingDb.SaveChangesAsync();
+        var editor = CreateService(editingDb, catalog);
+        var role = await editor.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organization.Id, Name = "Operator" });
+        var read = UserOrganizationPermissions.OrganizationMembersRead;
+        var manage = UserOrganizationPermissions.OrganizationMembersManage;
+        catalog.Permissions.AddRange(new Permission { Name = read }, new Permission { Name = manage });
+        await catalog.SaveChangesAsync();
+        await editor.UpdatePermissionsAsync(role.Id, organization.Id, [read]);
+
+        var deleter = CreateService(deletingDb, catalog);
+        var refused = await deleter.TryDeleteAsync(role.Id, organization.Id, _ => Task.FromResult(false));
+        refused.ShouldBeFalse();
+        (await editor.GetPermissionsAsync(role.Id, organization.Id)).Explicit.ShouldBe([read]);
+
+        await using var membershipDb = new OrganizationDbContext(dbOptions);
+        await using var appDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var memberships = new OrganizationMembershipService(membershipDb, appDb);
+        Task? pendingWrite = null;
+        Task? pendingAssignment = null;
+        var removed = await deleter.TryDeleteAsync(role.Id, organization.Id, async token =>
+        {
+            (await deleter.GetPermissionsAsync(role.Id, organization.Id, token)).Explicit.ShouldBe([read]);
+            pendingWrite = editor.UpdatePermissionsAsync(role.Id, organization.Id, [read, manage], token);
+            pendingAssignment = memberships.AddMemberAsync(new OrganizationMembershipRequest
+            {
+                OrganizationId = organization.Id, UserId = Guid.NewGuid(), RoleIds = [role.Id]
+            }, token);
+            pendingWrite.IsCompleted.ShouldBeFalse();
+            pendingAssignment.IsCompleted.ShouldBeFalse();
+            return true;
+        });
+
+        removed.ShouldBeTrue();
+        await Should.ThrowAsync<KeyNotFoundException>(() => pendingWrite!.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Should.ThrowAsync<DbUpdateConcurrencyException>(() => pendingAssignment!.WaitAsync(TimeSpan.FromSeconds(5)));
+        (await editingDb.OrganizationRoleAssignments.AsNoTracking().AnyAsync(item => item.RoleId == role.Id)).ShouldBeFalse();
+        (await editingDb.OrganizationRoles.AsNoTracking().AnyAsync(item => item.Id == role.Id)).ShouldBeFalse();
+        (await editingDb.OrganizationRolePermissions.AsNoTracking().AnyAsync(item => item.RoleId == role.Id)).ShouldBeFalse();
     }
 
     [Fact]

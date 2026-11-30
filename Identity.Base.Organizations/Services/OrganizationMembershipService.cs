@@ -608,44 +608,31 @@ public sealed class OrganizationMembershipService : IOrganizationMembershipServi
             return;
         }
 
-        await NonRelationalWriteLock.WaitAsync(cancellationToken);
-        try
-        {
-            var current = await approvedTarget.Include(item => item.RoleAssignments).SingleOrDefaultAsync(cancellationToken)
-                ?? throw MembershipChanged();
-            if (current.CreatedAtUtc != createdAt) throw MembershipChanged();
-            _dbContext.OrganizationMemberships.Remove(current);
-            await _dbContext.SaveChangesAsync(cancellationToken);
-        }
-        finally
-        {
-            NonRelationalWriteLock.Release();
-        }
+        using var lease = await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken);
+        var current = await approvedTarget.Include(item => item.RoleAssignments).SingleOrDefaultAsync(cancellationToken)
+            ?? throw MembershipChanged();
+        if (current.CreatedAtUtc != createdAt) throw MembershipChanged();
+        _dbContext.OrganizationMemberships.Remove(current);
+        await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
     private static DbUpdateConcurrencyException MembershipChanged() =>
         new("The membership changed during authorization. Reload the membership and retry.");
 
-    // Non-relational stores cannot enlist the comparison and cascade in a database transaction.
-    private static readonly SemaphoreSlim NonRelationalWriteLock = new(1, 1);
-
     private async Task SaveMembershipChangesAsync(CancellationToken cancellationToken)
     {
-        if (_dbContext.Database.IsRelational())
+        using var lease = await NonRelationalOrganizationWriteLock.AcquireAsync(_dbContext, cancellationToken);
+        if (lease is not null)
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            return;
+            // InMemory has no FK to reject an assignment if its role was deleted while this writer waited.
+            var roleIds = _dbContext.ChangeTracker.Entries<OrganizationRoleAssignment>()
+                .Where(entry => entry.State == EntityState.Added).Select(entry => entry.Entity.RoleId).Distinct().ToArray();
+            if (roleIds.Length > 0 && await _dbContext.OrganizationRoles.CountAsync(role => roleIds.Contains(role.Id), cancellationToken) != roleIds.Length)
+            {
+                throw new DbUpdateConcurrencyException("A requested organization role no longer exists.");
+            }
         }
-
-        await NonRelationalWriteLock.WaitAsync(cancellationToken);
-        try
-        {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-        }
-        finally
-        {
-            NonRelationalWriteLock.Release();
-        }
+        await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
     private static void ValidateMembershipKey(Guid organizationId, Guid userId)

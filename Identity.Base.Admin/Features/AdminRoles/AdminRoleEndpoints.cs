@@ -15,6 +15,7 @@ using Identity.Base.Logging;
 using Identity.Base.Admin.Diagnostics;
 using Identity.Base.Admin.Options;
 using Identity.Base.Extensions;
+using Identity.Base.Roles;
 using Identity.Base.Roles.Abstractions;
 using Identity.Base.Roles.Entities;
 using Microsoft.AspNetCore.Builder;
@@ -433,6 +434,13 @@ internal static class AdminRoleEndpoints
             return Results.Forbid();
         }
 
+        if (!roleDbContext.Database.IsRelational() && (roleDbContext is not IdentityRolesDbContext
+            || roleDbContext.Database.ProviderName != "Microsoft.EntityFrameworkCore.InMemory"))
+        {
+            return Results.Problem("This non-relational role store cannot guarantee atomic unused-role deletion.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         if (!await TryDeleteUnusedRoleAsync(roleDbContext, role, cancellationToken))
         {
             return Results.Problem("Role was modified or assigned and cannot be deleted.", statusCode: StatusCodes.Status409Conflict);
@@ -473,7 +481,8 @@ internal static class AdminRoleEndpoints
             }
         }
 
-        if (!await unusedVersion.AnyAsync(cancellationToken)) return false;
+        // The built-in in-memory context enforces the unused-role check at commit,
+        // under the same lock used by both assignment types.
         db.Roles.Remove(role);
         try
         {
