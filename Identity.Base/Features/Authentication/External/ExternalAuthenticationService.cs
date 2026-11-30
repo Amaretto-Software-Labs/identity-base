@@ -304,31 +304,9 @@ internal sealed class ExternalAuthenticationService
             return CreateLoginResponse(returnUrl, "success", null, requiresTwoFactor: false, methods: null);
         }
 
-        if (signInResult.RequiresTwoFactor)
+        if (signInResult.RequiresTwoFactor || signInResult.IsLockedOut || signInResult.IsNotAllowed)
         {
-            await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-            var twoFactorUser = await _signInManager.GetTwoFactorAuthenticationUserAsync();
-            if (twoFactorUser is not null)
-            {
-                var providers = await _userManager.GetValidTwoFactorProvidersAsync(twoFactorUser);
-                var methods = providers
-                    .Select(MapTwoFactorProvider)
-                    .Where(static method => method is not null)
-                    .Cast<string>()
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Append("recovery")
-                    .ToList();
-
-                return CreateLoginResponse(returnUrl, "requiresTwoFactor", null, requiresTwoFactor: true, methods: methods);
-            }
-
-            return CreateLoginResponse(returnUrl, "requiresTwoFactor", null, requiresTwoFactor: true, methods: new List<string> { "authenticator" });
-        }
-
-        if (signInResult.IsLockedOut)
-        {
-            await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-            return CreateLoginResponse(returnUrl, "locked", "User account is locked out.", requiresTwoFactor: false, methods: null);
+            return await HandleSignInFailureAsync(httpContext, returnUrl, signInResult);
         }
 
         var externalEmail = info.Principal.FindFirstValue(ClaimTypes.Email);
@@ -360,6 +338,16 @@ internal sealed class ExternalAuthenticationService
                 "External account email is not verified by the provider.",
                 requiresTwoFactor: false,
                 methods: null);
+        }
+
+        if (existingByEmail is not null && _userManager.SupportsUserLockout && await _userManager.IsLockedOutAsync(existingByEmail))
+        {
+            return await HandleSignInFailureAsync(httpContext, returnUrl, Microsoft.AspNetCore.Identity.SignInResult.LockedOut);
+        }
+
+        if (existingByEmail is not null && !await _signInManager.CanSignInAsync(existingByEmail))
+        {
+            return await HandleSignInFailureAsync(httpContext, returnUrl, Microsoft.AspNetCore.Identity.SignInResult.NotAllowed);
         }
 
         if (existingByEmail is null
@@ -456,7 +444,11 @@ internal sealed class ExternalAuthenticationService
             await _lifecycleDispatcher.NotifyUserRegisteredAsync(registrationContext, cancellationToken);
         }
 
-        await _signInManager.SignInAsync(user, isPersistent: false);
+        signInResult = await _signInManager.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: false, bypassTwoFactor: false);
+        if (!signInResult.Succeeded)
+        {
+            return await HandleSignInFailureAsync(httpContext, returnUrl, signInResult);
+        }
         await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         _logger.LogInformation(
             registrationContext is null
@@ -552,6 +544,39 @@ internal sealed class ExternalAuthenticationService
         }
 
         return string.Equals(value, "1", StringComparison.Ordinal);
+    }
+
+    private async Task<IResult> HandleSignInFailureAsync(HttpContext httpContext, string? returnUrl, Microsoft.AspNetCore.Identity.SignInResult signInResult)
+    {
+        if (signInResult.RequiresTwoFactor)
+        {
+            await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            var twoFactorUser = await _signInManager.GetTwoFactorAuthenticationUserAsync();
+            if (twoFactorUser is not null)
+            {
+                var providers = await _userManager.GetValidTwoFactorProvidersAsync(twoFactorUser);
+                var methods = providers
+                    .Select(MapTwoFactorProvider)
+                    .Where(static method => method is not null)
+                    .Cast<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Append("recovery")
+                    .ToList();
+
+                return CreateLoginResponse(returnUrl, "requiresTwoFactor", null, requiresTwoFactor: true, methods: methods);
+            }
+
+            return CreateLoginResponse(returnUrl, "requiresTwoFactor", null, requiresTwoFactor: true, methods: new List<string> { "authenticator" });
+        }
+
+        if (signInResult.IsLockedOut)
+        {
+            await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return CreateLoginResponse(returnUrl, "locked", "User account is locked out.", requiresTwoFactor: false, methods: null);
+        }
+
+        await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        return CreateLoginResponse(returnUrl, "error", "Sign-in was not permitted.", requiresTwoFactor: false, methods: null);
     }
 
     private static string? MapTwoFactorProvider(string provider)

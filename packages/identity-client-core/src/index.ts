@@ -9,3 +9,4 @@ export { createTokenStorage, LocalStorageTokenStorage, SessionStorageTokenStorag
 export { IdentityError, createError } from './utils/errors'
 export { enableDebugLogging, debugLog } from './utils/logger'
 
+export { matchesUrlScope } from './utils/urlScope'

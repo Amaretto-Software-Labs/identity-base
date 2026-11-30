@@ -27,6 +27,7 @@ internal sealed class OpenIddictSeeder(
             {
                 ClientId = application.ClientId,
                 ClientSecret = string.IsNullOrWhiteSpace(application.ClientSecret) ? null : application.ClientSecret,
+                ConsentType = application.ConsentType,
                 ClientType = application.ClientType
             };
 
@@ -45,6 +46,11 @@ internal sealed class OpenIddictSeeder(
             permissions.UnionWith(application.Permissions
                 .Select(NormalizePermission)
                 .Where(static permission => !string.IsNullOrWhiteSpace(permission)));
+
+            if (permissions.Contains(OpenIddictConstants.Permissions.Endpoints.Token))
+            {
+                permissions.Add(OpenIddictConstants.Permissions.Endpoints.Revocation);
+            }
 
             if (application.AllowClientCredentialsFlow)
             {

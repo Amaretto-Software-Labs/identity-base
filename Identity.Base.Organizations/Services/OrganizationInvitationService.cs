@@ -108,8 +108,7 @@ public sealed class OrganizationInvitationService
         await _store.CreateAsync(record, cancellationToken).ConfigureAwait(false);
 
         _logger.LogInformation(
-            "Created invitation {InvitationCode} for organization {OrganizationId} ({Email}).",
-            record.Code,
+            "Created invitation for organization {OrganizationId} ({Email}).",
             organization.Id,
             _logSanitizer.RedactEmail(normalizedEmail));
 
@@ -144,10 +143,12 @@ public sealed class OrganizationInvitationService
 
         await _lifecycleDispatcher.EnsureCanRevokeInvitationAsync(lifecycleContext, cancellationToken).ConfigureAwait(false);
 
-        await _store.RemoveAsync(code, cancellationToken).ConfigureAwait(false);
+        if (!await _store.TryConsumeAsync(code, _ => Task.CompletedTask, cancellationToken))
+        {
+            return false;
+        }
         _logger.LogInformation(
-            "Revoked invitation {InvitationCode} for organization {OrganizationId}.",
-            code,
+            "Revoked invitation for organization {OrganizationId}.",
             organizationId);
 
         await _lifecycleDispatcher.NotifyInvitationRevokedAsync(lifecycleContext, cancellationToken).ConfigureAwait(false);
@@ -167,9 +168,9 @@ public sealed class OrganizationInvitationService
             return null;
         }
 
-        if (!string.Equals(invitation.Email, user.Email, StringComparison.OrdinalIgnoreCase))
+        if (!user.EmailConfirmed || !string.Equals(invitation.Email, user.Email, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Invitation email does not match the signed-in user.");
+            throw new InvalidOperationException("Invitation requires the signed-in user’s confirmed email address.");
         }
 
         var organization = await _organizationService.GetByIdAsync(invitation.OrganizationId, cancellationToken).ConfigureAwait(false);
@@ -195,42 +196,47 @@ public sealed class OrganizationInvitationService
 
         await _lifecycleDispatcher.EnsureCanAcceptInvitationAsync(acceptanceContext, cancellationToken).ConfigureAwait(false);
 
-        if (membership is null)
+        var consumed = await _store.TryConsumeAsync(code, async token =>
         {
-            await _membershipService.AddMemberAsync(new OrganizationMembershipRequest
+            if (membership is null)
             {
-                OrganizationId = invitation.OrganizationId,
-                UserId = user.Id,
-                TenantId = organization.TenantId,
-                RoleIds = roleIds
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            var mergedRoleIds = membership.RoleAssignments
-                .Select(assignment => assignment.RoleId)
-                .Where(id => id != Guid.Empty)
-                .Union(roleIds)
-                .Distinct()
-                .ToArray();
-
-            if (mergedRoleIds.Any())
-            {
-                await _membershipService.UpdateMembershipAsync(new OrganizationMembershipUpdateRequest
+                await _membershipService.AddMemberAsync(new OrganizationMembershipRequest
                 {
                     OrganizationId = invitation.OrganizationId,
                     UserId = user.Id,
-                    RoleIds = mergedRoleIds
-                }, cancellationToken).ConfigureAwait(false);
+                    TenantId = organization.TenantId,
+                    RoleIds = roleIds
+                }, token).ConfigureAwait(false);
             }
+            else
+            {
+                var mergedRoleIds = membership.RoleAssignments
+                    .Select(assignment => assignment.RoleId)
+                    .Where(id => id != Guid.Empty)
+                    .Union(roleIds)
+                    .Distinct()
+                    .ToArray();
+
+                if (mergedRoleIds.Any())
+                {
+                    await _membershipService.UpdateMembershipAsync(new OrganizationMembershipUpdateRequest
+                    {
+                        OrganizationId = invitation.OrganizationId,
+                        UserId = user.Id,
+                        RoleIds = mergedRoleIds
+                    }, token).ConfigureAwait(false);
+                }
+            }
+        }, cancellationToken);
+        if (!consumed)
+        {
+            return null;
         }
 
-        await _store.RemoveAsync(code, cancellationToken).ConfigureAwait(false);
 
         _logger.LogInformation(
-            "User {UserId} accepted invitation {InvitationCode} for organization {OrganizationId}.",
+            "User {UserId} accepted invitation for organization {OrganizationId}.",
             user.Id,
-            code,
             invitation.OrganizationId);
 
         await _lifecycleDispatcher.NotifyInvitationAcceptedAsync(acceptanceContext, cancellationToken).ConfigureAwait(false);

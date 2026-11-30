@@ -29,6 +29,12 @@ export class TokenManager {
     }
   }
 
+  async finishPendingRefresh(): Promise<void> {
+    if (this.refreshPromise) {
+      await this.refreshPromise.catch(() => {})
+    }
+  }
+
   clearTokens(): void {
     this.storage.clear()
     this.refreshPromise = null

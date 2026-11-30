@@ -34,6 +34,22 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
+    public async Task RoleAssignment_RejectsRolesOutsideActorAuthority()
+    {
+        const string email = "support-role-ceiling@example.com";
+        const string password = "AdminPass!2345";
+        var (id, _) = await CreateAdminUserAndTokenAsync(email, password, includeAdminScope: true);
+        using var scope = _factory.Services.CreateScope();
+        var assignments = scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>();
+        await assignments.AssignRolesAsync(id, ["SupportAgent"]);
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid identity.api identity.admin");
+        using var client = CreateAuthorizedClient(token);
+        using var response = await client.PutAsJsonAsync($"/admin/users/{id:D}/roles", new { Roles = new[] { "IdentityAdmin" } });
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await assignments.GetUserRoleNamesAsync(id)).ShouldBe(["SupportAgent"]);
+    }
+
+    [Fact]
     public async Task ListUsers_ReturnsAdminUser_WhenCallerHasPermission()
     {
         const string email = "admin-list@example.com";

@@ -266,6 +266,7 @@ public static class UserOrganizationEndpoints
             AddMembershipRequest request,
             IValidator<AddMembershipRequest> validator,
             ClaimsPrincipal principal,
+            OrganizationRoleDelegation delegation,
             IOrganizationScopeResolver scopeResolver,
             IOrganizationMembershipService membershipService,
             CancellationToken cancellationToken) =>
@@ -280,6 +281,11 @@ public static class UserOrganizationEndpoints
             if (scopeResult is not null)
             {
                 return scopeResult;
+            }
+
+            if (!await delegation.CanAssignAsync(organizationId, GetUserId(principal), request.RoleIds, cancellationToken))
+            {
+                return Results.Forbid();
             }
 
             try
@@ -315,6 +321,7 @@ public static class UserOrganizationEndpoints
             UpdateMembershipRequest request,
             IValidator<UpdateMembershipRequest> validator,
             ClaimsPrincipal principal,
+            OrganizationRoleDelegation delegation,
             IOrganizationScopeResolver scopeResolver,
             IOrganizationMembershipService membershipService,
             CancellationToken cancellationToken) =>
@@ -329,6 +336,11 @@ public static class UserOrganizationEndpoints
             if (scopeResult is not null)
             {
                 return scopeResult;
+            }
+
+            if (!await delegation.CanChangeAsync(organizationId, GetUserId(principal), userId, request.RoleIds, cancellationToken))
+            {
+                return Results.Forbid();
             }
 
             try
@@ -361,6 +373,7 @@ public static class UserOrganizationEndpoints
             Guid organizationId,
             Guid userId,
             ClaimsPrincipal principal,
+            OrganizationRoleDelegation delegation,
             IOrganizationScopeResolver scopeResolver,
             IOrganizationMembershipService membershipService,
             CancellationToken cancellationToken) =>
@@ -369,6 +382,11 @@ public static class UserOrganizationEndpoints
             if (scopeResult is not null)
             {
                 return scopeResult;
+            }
+
+            if (!await delegation.CanChangeAsync(organizationId, GetUserId(principal), userId, [], cancellationToken))
+            {
+                return Results.Forbid();
             }
 
             await membershipService.RemoveMemberAsync(organizationId, userId, cancellationToken).ConfigureAwait(false);
@@ -577,6 +595,7 @@ public static class UserOrganizationEndpoints
             CreateOrganizationInvitationRequest request,
             IValidator<CreateOrganizationInvitationRequest> validator,
             ClaimsPrincipal principal,
+            OrganizationRoleDelegation delegation,
             IOrganizationScopeResolver scopeResolver,
             OrganizationInvitationService invitationService,
             IOrganizationMembershipService membershipService,
@@ -632,6 +651,11 @@ public static class UserOrganizationEndpoints
             }
 
             var actorId = GetUserId(principal);
+
+            if (!await delegation.CanAssignAsync(organizationId, GetUserId(principal), request.RoleIds, cancellationToken))
+            {
+                return Results.Forbid();
+            }
 
             try
             {

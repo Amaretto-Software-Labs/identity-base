@@ -1,3 +1,4 @@
+using Identity.Base.Features.Security;
 using System.Linq;
 using FluentValidation;
 using Identity.Base.Abstractions;
@@ -20,6 +21,7 @@ public static class RegisterUserEndpoint
     public static RouteGroupBuilder MapRegisterUserEndpoint(this RouteGroupBuilder group)
     {
         group.MapPost("/register", HandleAsync)
+            .LimitAccountRequests()
             .WithName("RegisterUser")
             .WithSummary("Registers a new user with metadata and triggers confirmation email.")
             .Produces(StatusCodes.Status202Accepted)

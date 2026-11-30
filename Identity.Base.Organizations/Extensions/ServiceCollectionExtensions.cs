@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
 
         services.TryAddScoped<IOrganizationService, OrganizationService>();
         services.TryAddScoped<IOrganizationMembershipService, OrganizationMembershipService>();
+        services.TryAddScoped<OrganizationRoleDelegation>();
         services.TryAddScoped<IOrganizationRoleService, OrganizationRoleService>();
         services.TryAddSingleton<IOrganizationContextAccessor, OrganizationContextAccessor>();
         services.TryAddScoped<IOrganizationContext>(sp => sp.GetRequiredService<IOrganizationContextAccessor>().Current);

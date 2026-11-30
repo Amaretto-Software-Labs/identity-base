@@ -19,6 +19,8 @@ public interface IOrganizationInvitationStore
 
     Task<OrganizationInvitationRecord?> FindAsync(Guid code, CancellationToken cancellationToken = default);
 
+    Task<bool> TryConsumeAsync(Guid code, Func<CancellationToken, Task> onConsumed, CancellationToken cancellationToken = default);
+
     Task RemoveAsync(Guid code, CancellationToken cancellationToken = default);
 
     Task<bool> HasActiveInvitationAsync(Guid organizationId, string normalizedEmail, CancellationToken cancellationToken = default);

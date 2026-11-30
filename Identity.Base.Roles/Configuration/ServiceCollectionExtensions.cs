@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
 
         services.TryAdd(GlobalPermissionScopeFilter.Descriptor.ServiceDescriptor);
         services.Configure<OpenIddictServerOptions>(options => options.Handlers.Add(GlobalPermissionScopeFilter.Descriptor));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<global::Identity.Base.Logging.IAdminAuditSink, Infrastructure.AdminAuditSink>());
         services.TryAddScoped<IRoleSeeder, RoleSeeder>();
         services.TryAddScoped<IRoleAssignmentService, RoleAssignmentService>();
         services.TryAddScoped<IPermissionResolver, CompositePermissionResolver>();

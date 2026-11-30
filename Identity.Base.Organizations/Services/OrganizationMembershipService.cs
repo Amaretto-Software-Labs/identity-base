@@ -282,7 +282,9 @@ public sealed class OrganizationMembershipService : IOrganizationMembershipServi
         List<Guid>? userFilter = null;
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
-            var usersQuery = _appDbContext.Users.AsNoTracking();
+            var memberIds = await membershipQuery.Select(member => member.UserId)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            var usersQuery = _appDbContext.Users.AsNoTracking().Where(user => memberIds.Contains(user.Id));
 
             if (_appDbContext.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
             {

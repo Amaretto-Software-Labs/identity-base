@@ -326,13 +326,23 @@ export class IdentityAuthManager {
   }
 
   async logout(): Promise<void> {
+    const revoke = (token: string, hint: string) => this.apiClient.fetch<void>('/connect/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: this.config.clientId, token, token_type_hint: hint }).toString(),
+    })
     try {
-      await this.apiClient.fetch<void>('/auth/logout', {
-        method: 'POST',
-      })
-    } catch (error) {
-      // Continue with logout even if API call fails
-      console.warn('Logout API call failed:', error)
+      await this.tokenManager.finishPendingRefresh()
+      const refresh = this.tokenManager.getRefreshToken()
+      const access = this.tokenManager.getAccessToken()
+      const outcomes = await Promise.allSettled([
+        this.apiClient.fetch<void>('/auth/logout', { method: 'POST' }),
+        ...(refresh ? [revoke(refresh, 'refresh_token')] : []),
+        ...(access ? [revoke(access, 'access_token')] : []),
+      ])
+      if (outcomes.some(result => result.status === 'rejected')) {
+        throw new Error('The server could not confirm logout.')
+      }
     } finally {
       this.tokenManager.clearTokens()
       this.pkceManager.clearPkce()

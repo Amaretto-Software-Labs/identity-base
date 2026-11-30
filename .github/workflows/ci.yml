@@ -423,9 +423,15 @@ jobs:
 
       - name: Determine package version
         id: release-version
+        env:
+          REQUESTED_VERSION: ${{ github.event.inputs.package-version }}
         run: |
-          if [ -n "${{ github.event.inputs.package-version }}" ]; then
-            PACKAGE_VERSION="${{ github.event.inputs.package-version }}"
+          if [ -n "$REQUESTED_VERSION" ]; then
+            if ! [[ "$REQUESTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid package version" >&2
+              exit 1
+            fi
+            PACKAGE_VERSION="$REQUESTED_VERSION"
           else
             PACKAGE_VERSION=$(nbgv get-version -v SemVer2)
           fi

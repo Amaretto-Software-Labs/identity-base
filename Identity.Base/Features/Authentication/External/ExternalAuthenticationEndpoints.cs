@@ -16,7 +16,7 @@ public static class ExternalAuthenticationEndpoints
         external.MapPost("/link-session", PrepareLinkSessionAsync)
             .RequireAuthorization(new AuthorizeAttribute
             {
-                AuthenticationSchemes = OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
+                AuthenticationSchemes = IdentityBaseAuthenticationSchemes.AccountBearer
             })
             .WithName("PrepareExternalAuthenticationLinkSession")
             .WithSummary("Aligns the Identity application session with the bearer user before external account linking.")

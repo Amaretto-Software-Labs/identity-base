@@ -779,6 +779,13 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
         });
         inviteResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
 
+        using var scope = _factory.Services.CreateScope();
+        var delegation = scope.ServiceProvider.GetRequiredService<OrganizationRoleDelegation>();
+        var ownerRoleId = await GetSystemRoleIdAsync("OrgOwner");
+        (await delegation.CanAssignAsync(organizationId, managerId, [ownerRoleId], default)).ShouldBeFalse();
+        var memberRoleId = await GetSystemRoleIdAsync("OrgMember");
+        (await delegation.CanAssignAsync(organizationId, managerId, [memberRoleId], default)).ShouldBeTrue();
+
         var roleResponse = await client.PostAsJsonAsync($"/users/me/organizations/{organizationId:D}/roles", new
         {
             Name = $"ManagerRole-{Guid.NewGuid():N}",

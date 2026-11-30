@@ -93,7 +93,7 @@ public class OrganizationInvitationServiceTests
             expiresInHours: null,
             CancellationToken.None);
 
-        var user = new ApplicationUser { Email = "user@example.com" };
+        var user = new ApplicationUser { EmailConfirmed = true, Email = "user@example.com" };
 
         // Act
         var acceptance = await harness.Service.AcceptAsync(invitation.Code, user, CancellationToken.None);
@@ -145,7 +145,7 @@ public class OrganizationInvitationServiceTests
             expiresInHours: null,
             CancellationToken.None);
 
-        var existingUser = new ApplicationUser { Email = "existing@example.com" };
+        var existingUser = new ApplicationUser { EmailConfirmed = true, Email = "existing@example.com" };
         SetCreatedAt(existingUser, invitation.CreatedAtUtc.AddMinutes(-5));
 
         // Act
@@ -281,6 +281,16 @@ public class OrganizationInvitationServiceTests
         {
             _records.TryGetValue(code, out var record);
             return Task.FromResult(record);
+        }
+
+        public async Task<bool> TryConsumeAsync(Guid code, Func<CancellationToken, Task> onConsumed, CancellationToken cancellationToken)
+        {
+            if (!_records.Remove(code))
+            {
+                return false;
+            }
+            await onConsumed(cancellationToken);
+            return true;
         }
 
         public Task RemoveAsync(Guid code, CancellationToken cancellationToken = default)

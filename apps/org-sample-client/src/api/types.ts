@@ -24,7 +24,6 @@ export interface RegisterResponse {
 export interface InvitationRegisterRequest {
   invitationCode: string
   email: string
-  password: string
   metadata: Record<string, string | null>
 }
 

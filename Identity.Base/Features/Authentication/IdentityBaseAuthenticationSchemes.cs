@@ -4,13 +4,14 @@ using OpenIddict.Validation.AspNetCore;
 
 namespace Identity.Base.Features.Authentication;
 
-internal static class IdentityBaseAuthenticationSchemes
+public static class IdentityBaseAuthenticationSchemes
 {
+    internal const string AccountBearer = "Identity.Base.AccountBearer";
     public const string Account = "Identity.Base.Account";
 
-    public static string SelectAccountScheme(HttpContext context)
+    internal static string SelectAccountScheme(HttpContext context)
         => context.Request.Headers.Authorization.ToString()
             .StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                ? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
+                ? AccountBearer
                 : IdentityConstants.ApplicationScheme;
 }

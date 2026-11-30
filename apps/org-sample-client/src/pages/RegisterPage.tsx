@@ -85,7 +85,6 @@ export default function RegisterPage() {
         ? await registerUserWithInvitation({
             invitationCode: invitationInfo.code,
             email,
-            password,
             metadata: {},
           })
         : await registerUser({
@@ -137,7 +136,7 @@ export default function RegisterPage() {
         <h1 className="text-2xl font-semibold text-slate-900">Create an account</h1>
         {invitationInfo ? (
           <p className="text-sm text-slate-600">
-            You&apos;ve been invited to join <span className="font-semibold">{invitationInfo.organizationName}</span>. Complete registration to join this organization after confirming your email.
+            You&apos;ve been invited to join <span className="font-semibold">{invitationInfo.organizationName}</span>. Check your inbox to confirm your email and set a password. Then sign in and claim this invitation.
           </p>
         ) : (
           <p className="text-sm text-slate-600">
@@ -169,7 +168,7 @@ export default function RegisterPage() {
             />
           </div>
 
-          <div>
+          {!invitationInfo && <div>
             <label htmlFor="register-password" className="block text-sm font-medium text-slate-700">
               Password
             </label>
@@ -183,7 +182,7 @@ export default function RegisterPage() {
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
             />
             <p className="mt-1 text-xs text-slate-500">Minimum 12 characters with mixed case and a digit.</p>
-          </div>
+          </div>}
         </div>
 
         {invitationInfo ? null : (

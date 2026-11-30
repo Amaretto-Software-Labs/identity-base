@@ -38,7 +38,7 @@ internal sealed class ExternalReturnUrlValidator : IExternalReturnUrlValidator
 
         if (trimmed[0] == '/')
         {
-            if (trimmed.Length > 1 && trimmed[1] == '/')
+            if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.Contains('\\') || trimmed.Any(char.IsControl))
             {
                 return false;
             }

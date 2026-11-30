@@ -188,6 +188,7 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
                 options.Applications.Add(new OpenIddictApplicationOptions
                 {
                     ClientId = "spa-client",
+                    ConsentType = OpenIddictConstants.ConsentTypes.Implicit,
                     ClientType = OpenIddictConstants.ClientTypes.Public,
                     RedirectUris = { "https://localhost:3000/auth/callback" },
                     PostLogoutRedirectUris = { "https://localhost:3000" },

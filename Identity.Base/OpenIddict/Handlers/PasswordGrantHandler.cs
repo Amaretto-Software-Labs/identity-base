@@ -93,17 +93,6 @@ internal sealed class PasswordGrantHandler : IOpenIddictServerHandler<OpenIddict
         var scopes = (context.Request.Scope ?? string.Empty)
             .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        if (scopes.Length == 0)
-        {
-            scopes = new[]
-            {
-                OpenIddictConstants.Scopes.OpenId,
-                OpenIddictConstants.Scopes.Profile,
-                OpenIddictConstants.Scopes.Email,
-                OpenIddictConstants.Scopes.OfflineAccess
-            };
-        }
-
         principal.SetScopes(scopes);
 
         var resources = new HashSet<string>(StringComparer.Ordinal);
@@ -122,34 +111,11 @@ internal sealed class PasswordGrantHandler : IOpenIddictServerHandler<OpenIddict
             await augmentor.AugmentAsync(user, principal, context.CancellationToken).ConfigureAwait(false);
         }
 
-        principal.SetDestinations(GetDestinations);
+        principal.SetDestinations(OpenIddictClaimDestinations.GetDestinations);
 
         context.Principal = principal;
         _logger.LogInformation("Password grant succeeded for user {UserId}", user.Id);
     }
-
-    internal static IEnumerable<string> GetDestinations(Claim claim)
-    {
-        switch (claim.Type)
-        {
-            case OpenIddictConstants.Claims.Subject:
-            case OpenIddictConstants.Claims.Email:
-            case OpenIddictConstants.Claims.Name:
-                yield return OpenIddictConstants.Destinations.AccessToken;
-                yield return OpenIddictConstants.Destinations.IdentityToken;
-                yield break;
-            default:
-                if (claim.Type.StartsWith("metadata:", StringComparison.OrdinalIgnoreCase))
-                {
-                    yield return OpenIddictConstants.Destinations.AccessToken;
-                    yield break;
-                }
-
-                yield return OpenIddictConstants.Destinations.AccessToken;
-                yield break;
-        }
-    }
-
 
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } =
         OpenIddictServerHandlerDescriptor.CreateBuilder<OpenIddictServerEvents.HandleTokenRequestContext>()

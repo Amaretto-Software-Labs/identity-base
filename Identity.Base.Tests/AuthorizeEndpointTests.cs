@@ -104,7 +104,7 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
-    public async Task Authorize_WhenPromptConsentAndUserAuthenticated_ReturnsAuthorizationCode()
+    public async Task Authorize_WhenPromptConsentAndUserAuthenticated_RequiresConsentBeforeIssuingCode()
     {
         const string email = "authorize-consent@example.com";
         const string password = "StrongPass!2345";
@@ -128,7 +128,18 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
             [OpenIddictConstants.Parameters.Prompt] = OpenIddictConstants.PromptValues.Consent
         });
 
-        using var response = await client.GetAsync(authorizeUrl);
+        using var prompt = await client.GetAsync(authorizeUrl);
+        prompt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        prompt.Headers.Location.ShouldBeNull();
+        var html = await prompt.Content.ReadAsStringAsync();
+        var consentTicket = System.Text.RegularExpressions.Regex.Match(html,
+            "name='identity_consent_ticket' value='([^']+)'").Groups[1].Value;
+        consentTicket.ShouldNotBeNullOrEmpty();
+        var submitted = QueryHelpers.ParseQuery(new Uri(client.BaseAddress!, authorizeUrl).Query)
+            .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
+        submitted["identity_consent_decision"] = "allow";
+        submitted["identity_consent_ticket"] = WebUtility.HtmlDecode(consentTicket);
+        using var response = await client.PostAsync("/connect/authorize", new FormUrlEncodedContent(submitted));
         response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
         response.Headers.Location.ShouldNotBeNull();
 
@@ -162,7 +173,6 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
             [OpenIddictConstants.Parameters.CodeChallenge] = pkce.CodeChallenge,
             [OpenIddictConstants.Parameters.CodeChallengeMethod] = OpenIddictConstants.CodeChallengeMethods.Sha256,
             [OpenIddictConstants.Parameters.State] = state,
-            [OpenIddictConstants.Parameters.Prompt] = OpenIddictConstants.PromptValues.Consent
         });
 
         using var authorizeResponse = await client.GetAsync(authorizeUrl);

@@ -158,7 +158,7 @@ public static class UserEndpoints
 
         await signInManager.RefreshSignInAsync(user);
 
-        await auditLogger.LogAsync(AuditEventTypes.ProfileUpdated, user.Id, normalized, cancellationToken);
+        await auditLogger.LogAsync(AuditEventTypes.ProfileUpdated, user.Id, new { UpdatedFields = normalized.Keys.ToArray() }, cancellationToken);
 
         await lifecycleDispatcher.NotifyUserProfileUpdatedAsync(lifecycleContext, cancellationToken);
 

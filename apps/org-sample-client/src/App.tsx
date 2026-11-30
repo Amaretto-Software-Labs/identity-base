@@ -11,6 +11,7 @@ import DashboardPage from './pages/DashboardPage'
 import OrganizationAdminPage from './pages/OrganizationAdminPage'
 import AcceptInvitationPage from './pages/AcceptInvitationPage'
 import AuthorizeCallbackPage from './pages/AuthorizeCallbackPage'
+import SetPasswordPage from './pages/SetPasswordPage'
 import ConfirmEmailPage from './pages/ConfirmEmailPage'
 import { setAuthManager } from './auth/manager'
 import { CONFIG } from './config'
@@ -70,6 +71,7 @@ export default function App() {
             />
           </Route>
           <Route path="auth/callback" element={<AuthorizeCallbackPage />} />
+          <Route path="auth/reset" element={<SetPasswordPage />} />
           <Route path="auth/confirm" element={<ConfirmEmailPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
