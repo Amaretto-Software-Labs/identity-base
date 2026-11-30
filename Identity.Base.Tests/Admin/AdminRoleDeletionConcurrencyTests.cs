@@ -27,6 +27,7 @@ public partial class AdminRoleEndpointsTests
         await using var anchor = new SqliteConnection(connectionString);
         await anchor.OpenAsync();
         var competingOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
+            .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .UseSqlite(connectionString).Options;
         await using var competingDb = new IdentityRolesDbContext(competingOptions);
         await competingDb.Database.EnsureCreatedAsync();
@@ -38,6 +39,7 @@ public partial class AdminRoleEndpointsTests
         var beforeDelete = new BeforeSerializableRoleDelete();
         var deleteCommand = new DuringRoleDelete();
         var requestOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
+            .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .UseSqlite(connectionString).AddInterceptors(beforeDelete, deleteCommand).Options;
         using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.AddScoped<IRoleDbContext>(_ => new IdentityRolesDbContext(requestOptions))));
