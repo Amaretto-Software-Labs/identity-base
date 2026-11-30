@@ -11,7 +11,7 @@ using Shouldly;
 
 namespace Identity.Base.Tests.Roles;
 
-public class GlobalPermissionScopeTests
+public class GlobalPermissionScopeTests(IdentityApiFactory factory) : IClassFixture<IdentityApiFactory>
 {
     [Theory]
     [InlineData("authorize", false)]
@@ -19,12 +19,17 @@ public class GlobalPermissionScopeTests
     [InlineData("refresh_token", false)]
     [InlineData("refresh_token", true)]
     [InlineData("client_credentials", false)]
-    public async Task ProtectedScopeRequiresCurrentGlobalGrantForUserTokens(string stage, bool globalAdmin)
+    [InlineData("refresh_token", false, true)]
+    [InlineData("authorization_code", false, false, true)]
+    public async Task ProtectedScopeRequiresCurrentGlobalGrantForUserTokens(string stage, bool globalAdmin,
+        bool boundToAdminOnly = false, bool requestsAdminOnly = false)
     {
         var services = new ServiceCollection();
+        using var store = factory.Services.CreateScope();
+        services.AddSingleton(store.ServiceProvider.GetRequiredService<IOpenIddictScopeManager>());
         services.AddSingleton<IRoleAssignmentService>(new GlobalRoles(globalAdmin));
         services.AddIdentityRoles(new ConfigurationBuilder().Build());
-        services.Configure<RoleConfigurationOptions>(o => o.RequiredGlobalPermissionByScope.Add("product.admin", "identity.admin"));
+        services.Configure<RoleConfigurationOptions>(o => o.RequiredGlobalPermissionByScope.Add("identity.admin", "identity.admin"));
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var options = scope.ServiceProvider.GetRequiredService<IOptions<OpenIddictServerOptions>>().Value;
@@ -36,8 +41,13 @@ public class GlobalPermissionScopeTests
             new Claim("sub", Guid.NewGuid().ToString()),
             new Claim("identity.permissions", "identity.admin")
         ], "test"));
-        principal.SetScopes("openid", "product.admin");
+        principal.SetScopes("openid", "identity.api", "identity.admin");
+        principal.SetResources(boundToAdminOnly ? ["identity.admin"] : new[] { "identity.api", "identity.admin" });
         var request = stage == "authorize" ? new OpenIddictRequest { ResponseType = "code" } : new OpenIddictRequest { GrantType = stage };
+        if (requestsAdminOnly)
+        {
+            request.Resources = ["identity.admin"];
+        }
         var context = new OpenIddictServerEvents.ProcessSignInContext(new OpenIddictServerTransaction { Request = request })
         {
             Principal = principal,
@@ -47,7 +57,10 @@ public class GlobalPermissionScopeTests
         await handler.HandleAsync(context);
 
         principal.HasScope("openid").ShouldBeTrue();
-        principal.HasScope("product.admin").ShouldBe(globalAdmin || stage == "client_credentials");
+        var keepsAdmin = globalAdmin || stage == "client_credentials";
+        principal.HasScope("identity.admin").ShouldBe(keepsAdmin);
+        principal.HasResource("identity.admin").ShouldBe(keepsAdmin);
+        principal.HasResource("identity.api").ShouldBe(!boundToAdminOnly && !requestsAdminOnly);
     }
 
     private sealed class GlobalRoles(bool admin) : IRoleAssignmentService

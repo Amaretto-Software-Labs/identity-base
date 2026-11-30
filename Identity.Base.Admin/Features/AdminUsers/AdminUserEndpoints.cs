@@ -602,12 +602,6 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             return Results.Forbid();
         }
 
-        if (request.TwoFactorEnabled.HasValue
-            && !(await authorization.AuthorizeAsync(principal, null, new PermissionRequirement("users.reset-mfa"))).Succeeded)
-        {
-            return Results.Forbid();
-        }
-
         var user = await userManager.FindByIdAsync(id.ToString());
         if (user is null)
         {
@@ -617,6 +611,15 @@ namespace Identity.Base.Admin.Features.AdminUsers;
         if (!string.Equals(user.ConcurrencyStamp, request.ConcurrencyStamp, StringComparison.Ordinal))
         {
             return Results.Problem("User was modified by another process.", statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var phoneChanges = request.PhoneNumberChanged && (request.PhoneNumber != user.PhoneNumber
+            || (request.PhoneNumberConfirmed.HasValue && request.PhoneNumberConfirmed != user.PhoneNumberConfirmed));
+        var changesVerifiedPhone = phoneChanges && (user.PhoneNumberConfirmed || request.PhoneNumberConfirmed == true);
+        if ((request.TwoFactorEnabled.HasValue || changesVerifiedPhone)
+            && !(await authorization.AuthorizeAsync(principal, null, new PermissionRequirement("users.reset-mfa"))).Succeeded)
+        {
+            return Results.Forbid();
         }
 
         var options = registrationOptions.Value;
@@ -693,7 +696,7 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             }
         }
 
-        if (request.PhoneNumberChanged)
+        if (phoneChanges)
         {
             var result = await userManager.SetPhoneNumberAsync(user, request.PhoneNumber);
             if (!result.Succeeded)

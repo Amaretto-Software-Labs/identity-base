@@ -20,8 +20,8 @@ public sealed class AccountRequestLimit : IEndpointFilter, IDisposable
     {
         var options = settings.Value;
         _limiter = PartitionedRateLimiter.CreateChained(
-            FixedWindow(_ => "instance", options.RequestsPerInstancePerMinute),
-            FixedWindow(context => context.Connection.RemoteIpAddress?.ToString() ?? "local", options.RequestsPerAddressPerMinute));
+            FixedWindow(context => context.Connection.RemoteIpAddress?.ToString() ?? "local", options.RequestsPerAddressPerMinute),
+            FixedWindow(_ => "instance", options.RequestsPerInstancePerMinute));
     }
 
     private static PartitionedRateLimiter<HttpContext> FixedWindow(Func<HttpContext, string> key, int limit) =>

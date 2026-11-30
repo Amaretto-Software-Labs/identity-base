@@ -331,23 +331,21 @@ export class IdentityAuthManager {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: this.config.clientId, token, token_type_hint: hint }).toString(),
     })
-    try {
-      await this.tokenManager.finishPendingRefresh()
-      const refresh = this.tokenManager.getRefreshToken()
-      const access = this.tokenManager.getAccessToken()
-      const outcomes = await Promise.allSettled([
-        this.apiClient.fetch<void>('/auth/logout', { method: 'POST' }),
-        ...(refresh ? [revoke(refresh, 'refresh_token')] : []),
-        ...(access ? [revoke(access, 'access_token')] : []),
-      ])
-      if (outcomes.some(result => result.status === 'rejected')) {
-        throw new Error('The server could not confirm logout.')
+    await this.tokenManager.endSession(async (accessTokens, refreshTokens) => {
+      try {
+        const outcomes = await Promise.allSettled([
+          this.apiClient.fetch<void>('/auth/logout', { method: 'POST' }),
+          ...Array.from(refreshTokens, token => revoke(token, 'refresh_token')),
+          ...Array.from(accessTokens, token => revoke(token, 'access_token')),
+        ])
+        if (outcomes.some(result => result.status === 'rejected')) {
+          throw new Error('The server could not confirm logout.')
+        }
+      } finally {
+        this.pkceManager.clearPkce()
+        this.emit({ type: 'logout' })
       }
-    } finally {
-      this.tokenManager.clearTokens()
-      this.pkceManager.clearPkce()
-      this.emit({ type: 'logout' })
-    }
+    })
   }
 
   // Registration

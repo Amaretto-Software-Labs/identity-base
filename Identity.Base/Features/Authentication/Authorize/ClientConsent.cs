@@ -49,7 +49,9 @@ internal static class ClientConsent
             || (grant is null && consent != ConsentTypes.Implicit);
         var hostApproved = consent is ConsentTypes.Explicit or ConsentTypes.Systematic
             && context.Features.Get<VerifiedClientConsent>()?.Covers(subject, request) == true;
-        if (needsApproval && !hostApproved)
+        // A decision submitted from an outstanding prompt takes precedence over a grant created in another tab.
+        var decision = (string?)request.GetParameter(Decision);
+        if (decision is not null || (needsApproval && !hostApproved))
         {
             if (request.HasPromptValue(PromptValues.None))
             {
@@ -60,13 +62,12 @@ internal static class ClientConsent
                 .OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value.ToString() ?? string.Empty);
             var binding = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { subject, parameters })));
             var protector = protection.CreateProtector("Identity.Base.OAuthConsent.v1").ToTimeLimitedDataProtector();
-            var decision = (string?)request.GetParameter(Decision);
             if (decision is null)
             {
                 return Render(context, request, parameters, protector.Protect(binding, TimeSpan.FromMinutes(5)));
             }
 
-            if (!HttpMethods.IsPost(context.Request.Method) || decision != "allow")
+            if (!HttpMethods.IsPost(context.Request.Method))
             {
                 return Deny(Errors.AccessDenied);
             }
@@ -80,6 +81,11 @@ internal static class ClientConsent
                 }
             }
             catch (CryptographicException)
+            {
+                return Deny(Errors.AccessDenied);
+            }
+
+            if (decision != "allow")
             {
                 return Deny(Errors.AccessDenied);
             }

@@ -475,6 +475,7 @@ public static class UserOrganizationEndpoints
             ClaimsPrincipal principal,
             IOrganizationScopeResolver scopeResolver,
             IOrganizationRoleService roleService,
+            OrganizationRoleDelegation delegation,
             CancellationToken cancellationToken) =>
         {
             var scopeResult = await EnsureActorInScopeAsync(principal, scopeResolver, organizationId, null, cancellationToken).ConfigureAwait(false);
@@ -485,6 +486,12 @@ public static class UserOrganizationEndpoints
 
             try
             {
+                var role = await roleService.GetByIdAsync(roleId, cancellationToken);
+                if (role?.OrganizationId == organizationId &&
+                    !await delegation.CanAssignAsync(organizationId, GetUserId(principal), [roleId], cancellationToken))
+                {
+                    return Results.Forbid();
+                }
                 await roleService.DeleteAsync(roleId, organizationId, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
             }
@@ -529,6 +536,7 @@ public static class UserOrganizationEndpoints
             ClaimsPrincipal principal,
             IOrganizationScopeResolver scopeResolver,
             IOrganizationRoleService roleService,
+            OrganizationRoleDelegation delegation,
             CancellationToken cancellationToken) =>
         {
             var validationResult = await validator.ValidateAsync(request, cancellationToken).ConfigureAwait(false);
@@ -545,6 +553,11 @@ public static class UserOrganizationEndpoints
 
             try
             {
+                if (!await delegation.CanEditPermissionsAsync(organizationId, GetUserId(principal), roleId,
+                    request.Permissions, cancellationToken))
+                {
+                    return Results.Forbid();
+                }
                 await roleService.UpdatePermissionsAsync(roleId, organizationId, request.Permissions, cancellationToken).ConfigureAwait(false);
                 return Results.NoContent();
             }

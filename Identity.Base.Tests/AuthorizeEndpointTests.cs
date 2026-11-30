@@ -17,6 +17,7 @@ using Identity.Base.Organizations.Services;
 using Identity.Base.Roles.Services;
 using Identity.Base.Roles.Configuration;
 using Identity.Base.Tests.Organizations;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -161,6 +162,86 @@ public class AuthorizeEndpointTests : IClassFixture<IdentityApiFactory>
         {
             callbackQuery.ShouldContainKey(OpenIddictConstants.Parameters.Code);
         }
+    }
+
+    [Fact]
+    public async Task ExplicitConsent_HonorsDenialFromAnOutstandingPromptAfterApprovalInAnotherTab()
+    {
+        const string email = "concurrent-consent@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password, confirmEmail: true);
+        using var client = await CreateAuthenticatedClientAsync(email, password);
+
+        async Task<Dictionary<string, string?>> OpenConsentPromptAsync(string state)
+        {
+            var parameters = new Dictionary<string, string?>
+            {
+                ["client_id"] = "test-client",
+                ["response_type"] = "code",
+                ["redirect_uri"] = "https://localhost/callback",
+                ["scope"] = "openid profile",
+                ["code_challenge"] = PkceData.Create().CodeChallenge,
+                ["code_challenge_method"] = "S256",
+                ["state"] = state
+            };
+            var url = QueryHelpers.AddQueryString("/connect/authorize", parameters);
+            using var prompt = await client.GetAsync(url);
+            prompt.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var html = await prompt.Content.ReadAsStringAsync();
+            var ticket = System.Text.RegularExpressions.Regex.Match(html,
+                "name='identity_consent_ticket' value='([^']+)'").Groups[1].Value;
+            ticket.ShouldNotBeNullOrEmpty();
+            parameters["identity_consent_ticket"] = WebUtility.HtmlDecode(ticket);
+            return parameters;
+        }
+
+        var first = await OpenConsentPromptAsync("first-tab");
+        var second = await OpenConsentPromptAsync("second-tab");
+        first["identity_consent_decision"] = "allow";
+        using var approved = await client.PostAsync("/connect/authorize", new FormUrlEncodedContent(first));
+        approved.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        QueryHelpers.ParseQuery(approved.Headers.Location!.Query).ShouldContainKey("code");
+
+        second["identity_consent_decision"] = "deny";
+        using var denied = await client.PostAsync("/connect/authorize", new FormUrlEncodedContent(second));
+        denied.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        var callback = QueryHelpers.ParseQuery(denied.Headers.Location!.Query);
+        callback["state"].ToString().ShouldBe("second-tab");
+        callback["error"].ToString().ShouldBe(OpenIddictConstants.Errors.AccessDenied);
+        callback.ContainsKey("code").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Refresh_RemovesAudienceThatOnlyTheRevokedScopeGranted()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Configure<global::Identity.Base.Roles.Options.RoleConfigurationOptions>(options =>
+                options.RequiredGlobalPermissionByScope["identity.admin"] = "roles.manage")));
+        const string email = "refresh-resources@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password, confirmEmail: true, factory);
+        await AssignRoleAsync(email, "IdentityAdmin", factory);
+        var tokens = await _factory.CreateTokensAsync(email, password, factory);
+
+        static JsonDocument ReadToken(string token) =>
+            JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(token.Split('.')[1]));
+
+        using var original = ReadToken(tokens.AccessToken);
+        original.RootElement.GetProperty("aud").EnumerateArray().Select(value => value.GetString())
+            .ShouldContain("identity.admin");
+
+        await AssignRoleAsync(email, "StandardUser", factory);
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = "spa-client", ["grant_type"] = "refresh_token", ["refresh_token"] = tokens.RefreshToken!
+        }));
+        var payload = await response.Content.ReadAsStringAsync();
+        response.IsSuccessStatusCode.ShouldBeTrue(payload);
+        using var result = JsonDocument.Parse(payload);
+        using var refreshed = ReadToken(result.RootElement.GetProperty("access_token").GetString()!);
+        refreshed.RootElement.GetProperty("aud").GetString().ShouldBe("identity.api");
+        refreshed.RootElement.GetProperty("scope").GetString()!.Split(' ').ShouldNotContain("identity.admin");
     }
 
     [Fact]

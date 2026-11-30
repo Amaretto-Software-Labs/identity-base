@@ -522,6 +522,41 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
     }
 
     [Fact]
+    public async Task DelegatedRoleEditor_CanChangeOnlyPermissionsTheyHoldInTheOrganization()
+    {
+        const string email = "delegated-role-editor@example.com";
+        const string password = "UserPass!2345";
+        const string manageRoles = UserOrganizationPermissions.OrganizationRolesManage;
+        const string readMembers = UserOrganizationPermissions.OrganizationMembersRead;
+        const string manageMembers = UserOrganizationPermissions.OrganizationMembersManage;
+        var organizationId = await CreateOrganizationAsync($"editor-{Guid.NewGuid():N}", "Delegated edits");
+        var (editorId, _) = await CreateStandardUserAndTokenAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var roles = scope.ServiceProvider.GetRequiredService<IOrganizationRoleService>();
+        var editor = await roles.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organizationId, Name = "Delegated editor" });
+        await roles.UpdatePermissionsAsync(editor.Id, organizationId, [manageRoles, readMembers]);
+        var memberships = scope.ServiceProvider.GetRequiredService<IOrganizationMembershipService>();
+        await memberships.AddMemberAsync(new OrganizationMembershipRequest { OrganizationId = organizationId, UserId = editorId, RoleIds = [editor.Id] });
+
+        var target = await roles.CreateAsync(new OrganizationRoleCreateRequest { OrganizationId = organizationId, Name = "Delegated target" });
+        using var client = CreateAuthorizedClient(await RefreshUserTokenAsync(email, password));
+        var targetUrl = $"/users/me/organizations/{organizationId:D}/roles/{target.Id:D}";
+        using var allowed = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = new[] { readMembers } });
+        allowed.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        using var rejected = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = new[] { readMembers, manageMembers } });
+        rejected.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await roles.GetPermissionsAsync(target.Id, organizationId)).Explicit.ShouldBe(new[] { readMembers });
+
+        await roles.UpdatePermissionsAsync(target.Id, organizationId, [manageMembers]);
+        using var remove = await client.PutAsJsonAsync(targetUrl + "/permissions", new { Permissions = Array.Empty<string>() });
+        remove.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var delete = await client.DeleteAsync(targetUrl);
+        delete.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await roles.GetPermissionsAsync(target.Id, organizationId)).Explicit.ShouldBe(new[] { manageMembers });
+    }
+
+    [Fact]
     public async Task User_Role_Permissions_Return_NotFound_For_Role_From_Another_Organization()
     {
         var organizationId = await CreateOrganizationAsync(

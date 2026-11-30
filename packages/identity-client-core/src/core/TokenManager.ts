@@ -7,6 +7,9 @@ export class TokenManager {
   private apiClient: ApiClient
   private config: IdentityConfig
   private refreshPromise: Promise<string> | null = null
+  private logoutPromise: Promise<void> | null = null
+  private sessionGeneration = 0
+  private tokenRequests = new Set<Promise<TokenResponse>>()
 
   constructor(config: IdentityConfig) {
     this.config = config
@@ -23,6 +26,7 @@ export class TokenManager {
   }
 
   setTokens(tokenResponse: TokenResponse): void {
+    if (this.logoutPromise) throw new Error('Logout is in progress.')
     this.storage.setToken(tokenResponse.access_token)
     if (tokenResponse.refresh_token) {
       this.storage.setRefreshToken(tokenResponse.refresh_token)
@@ -35,7 +39,33 @@ export class TokenManager {
     }
   }
 
+  /** Clear local credentials immediately and revoke any tokens issued by requests already in flight. */
+  endSession(revoke: (accessTokens: Set<string>, refreshTokens: Set<string>) => Promise<void>): Promise<void> {
+    if (!this.logoutPromise) {
+      this.logoutPromise = this.drainSession(revoke).finally(() => { this.logoutPromise = null })
+    }
+    return this.logoutPromise
+  }
+
+  private async drainSession(revoke: (accessTokens: Set<string>, refreshTokens: Set<string>) => Promise<void>): Promise<void> {
+    const access = this.getAccessToken()
+    const refresh = this.getRefreshToken()
+    const accessTokens = new Set(access ? [access] : [])
+    const refreshTokens = new Set(refresh ? [refresh] : [])
+    this.clearTokens()
+
+    const responses = await Promise.allSettled(this.tokenRequests)
+    for (const result of responses) {
+      if (result.status === 'fulfilled') {
+        accessTokens.add(result.value.access_token)
+        if (result.value.refresh_token) refreshTokens.add(result.value.refresh_token)
+      }
+    }
+    await revoke(accessTokens, refreshTokens)
+  }
+
   clearTokens(): void {
+    this.sessionGeneration++
     this.storage.clear()
     this.refreshPromise = null
   }
@@ -49,36 +79,22 @@ export class TokenManager {
       client_id: this.config.clientId,
     })
 
-    const tokenResponse = await this.apiClient.fetch<TokenResponse>('/connect/token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: form.toString(),
-    })
-
-    this.setTokens(tokenResponse)
-    return tokenResponse
+    return this.requestTokens(form)
   }
 
   async refreshAccessToken(): Promise<string> {
-    // Prevent multiple concurrent refresh requests
-    if (this.refreshPromise) {
-      return this.refreshPromise
-    }
+    if (this.logoutPromise) throw new Error('Logout is in progress.')
+    if (this.refreshPromise) return this.refreshPromise
 
     const refreshToken = this.getRefreshToken()
-    if (!refreshToken) {
-      throw new Error('No refresh token available')
-    }
+    if (!refreshToken) throw new Error('No refresh token available')
 
-    this.refreshPromise = this.performTokenRefresh(refreshToken)
-
+    const pending = this.performTokenRefresh(refreshToken)
+    this.refreshPromise = pending
     try {
-      const accessToken = await this.refreshPromise
-      return accessToken
+      return await pending
     } finally {
-      this.refreshPromise = null
+      if (this.refreshPromise === pending) this.refreshPromise = null
     }
   }
 
@@ -89,16 +105,30 @@ export class TokenManager {
       client_id: this.config.clientId,
     })
 
-    const tokenResponse = await this.apiClient.fetch<TokenResponse>('/connect/token', {
+    const result = await this.requestTokens(form, refreshToken)
+    return result.access_token
+  }
+
+  private async requestTokens(form: URLSearchParams, expectedRefreshToken?: string): Promise<TokenResponse> {
+    if (this.logoutPromise) throw new Error('Logout is in progress.')
+    const generation = this.sessionGeneration
+    const request = this.apiClient.fetch<TokenResponse>('/connect/token', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: form.toString(),
     })
-
-    this.setTokens(tokenResponse)
-    return tokenResponse.access_token
+    this.tokenRequests.add(request)
+    try {
+      const tokens = await request
+      if (generation !== this.sessionGeneration ||
+          (expectedRefreshToken !== undefined && expectedRefreshToken !== this.getRefreshToken())) {
+        throw new Error('The token request belongs to a previous session.')
+      }
+      this.setTokens(tokens)
+      return tokens
+    } finally {
+      this.tokenRequests.delete(request)
+    }
   }
 
   async ensureValidToken(): Promise<string | null> {
@@ -129,10 +159,12 @@ export class TokenManager {
       return accessToken
     }
 
+    const generation = this.sessionGeneration
+    const refresh = this.getRefreshToken()
     try {
       return await this.refreshAccessToken()
     } catch (error) {
-      this.clearTokens()
+      if (generation === this.sessionGeneration && refresh === this.getRefreshToken()) this.clearTokens()
       throw error
     }
   }

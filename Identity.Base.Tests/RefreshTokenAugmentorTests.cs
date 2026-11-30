@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Identity.Base.Identity;
 using Identity.Base.Roles.Services;
+using Identity.Base.Organizations.Claims;
 using Identity.Base.Organizations.Data;
 using Identity.Base.Organizations.Domain;
 using Identity.Base.Organizations.Services;
@@ -106,6 +107,31 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
         orgJson.ShouldNotBeNull();
         var returnedId = orgJson!.RootElement.GetProperty("id").GetString();
         returnedId.ShouldBe(createdOrgId.ToString("D"));
+    }
+
+    [Fact]
+    public async Task RefreshToken_RemovesMembershipClaimWhenLastMembershipIsRevoked()
+    {
+        const string email = "refresh-last-membership@example.com";
+        const string password = "StrongPass!2345";
+        await SeedUserAsync(email, password);
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var user = await services.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
+        var organization = await services.GetRequiredService<IOrganizationService>().CreateAsync(
+            new OrganizationCreateRequest { Slug = $"test-{Guid.NewGuid():N}", DisplayName = "Membership refresh" });
+        var memberships = services.GetRequiredService<IOrganizationMembershipService>();
+        await memberships.AddMemberAsync(new OrganizationMembershipRequest { OrganizationId = organization.Id, UserId = user!.Id });
+
+        var issued = await _factory.CreateTokensAsync(email, password, scope: "openid offline_access identity.api");
+        using var before = JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(issued.AccessToken.Split('.')[1]));
+        before.RootElement.GetProperty(OrganizationClaimTypes.OrganizationMemberships).GetString().ShouldBe(organization.Id.ToString("D"));
+        await memberships.RemoveMemberAsync(organization.Id, user.Id);
+
+        using var client = _factory.CreateClient();
+        var renewed = await RefreshTokenAsync(client, issued.RefreshToken!);
+        using var after = JsonDocument.Parse(JwtTestUtilities.Base64UrlDecode(renewed.AccessToken!.Split('.')[1]));
+        after.RootElement.TryGetProperty(OrganizationClaimTypes.OrganizationMemberships, out _).ShouldBeFalse();
     }
 
     [Fact]
@@ -301,5 +327,4 @@ public class RefreshTokenAugmentorTests : IClassFixture<OrganizationApiFactory>
     }
 
 
-    // No JWT parsing needed for behavior test
 }

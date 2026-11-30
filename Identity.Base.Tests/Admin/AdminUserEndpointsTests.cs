@@ -256,6 +256,50 @@ public class AdminUserEndpointsTests : IClassFixture<IdentityApiFactory>
         updated.PhoneNumberConfirmed.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(true, "+12025550122", true)]
+    [InlineData(true, "+12025550122", false)]
+    [InlineData(false, "+12025550121", true)]
+    [InlineData(true, "", false)]
+    [InlineData(true, "+12025550121", false)]
+    public async Task ProfileEditorCannotChangeVerifiedSmsDestination(bool initiallyConfirmed, string requestedPhone, bool confirm)
+    {
+        const string password = "AdminPass!2345";
+        var email = $"profile-editor-{Guid.NewGuid():N}@example.com";
+        var (actorId, _) = await CreateAdminUserAndTokenAsync(email, password, includeAdminScope: true);
+        using var scope = _factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IRoleAssignmentService>().AssignRolesAsync(actorId, ["SupportAgent"]);
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var target = new ApplicationUser
+        {
+            UserName = $"sms-{Guid.NewGuid():N}@example.com",
+            PhoneNumber = "+12025550121",
+            PhoneNumberConfirmed = initiallyConfirmed,
+            DisplayName = "Original"
+        };
+        target.Email = target.UserName;
+        target.SetProfileMetadata(new Dictionary<string, string?> { ["displayName"] = "Original" });
+        (await users.CreateAsync(target)).Succeeded.ShouldBeTrue();
+
+        var token = await _factory.CreateAccessTokenAsync(email, password, scope: "openid identity.api identity.admin");
+        using var client = CreateAuthorizedClient(token);
+        using var response = await client.PutAsJsonAsync($"/admin/users/{target.Id:D}", new
+        {
+            target.ConcurrencyStamp, DisplayName = "Changed", PhoneNumber = requestedPhone, PhoneNumberConfirmed = confirm
+        });
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var stored = await client.GetFromJsonAsync<AdminUserDetailDto>($"/admin/users/{target.Id:D}", JsonOptions);
+        stored!.PhoneNumber.ShouldBe("+12025550121");
+        stored.PhoneNumberConfirmed.ShouldBe(initiallyConfirmed);
+        stored.DisplayName.ShouldBe("Original");
+        using var editProfile = await client.PutAsJsonAsync($"/admin/users/{target.Id:D}", new
+        {
+            stored.ConcurrencyStamp, DisplayName = "Profile only",
+            stored.PhoneNumber, stored.PhoneNumberConfirmed
+        });
+        editProfile.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task LockAndUnlockUser_UpdatesLockoutState()
     {

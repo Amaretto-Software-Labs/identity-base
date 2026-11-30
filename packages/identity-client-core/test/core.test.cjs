@@ -336,6 +336,101 @@ test('TokenManager coalesces concurrent refreshes', async () => {
   }
 })
 
+function deferred() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('logout fences refreshes, drains rotated tokens for revocation, and permits a new sign-in', async (t) => {
+  const { IdentityAuthManager } = require('../dist/index.js')
+  const auth = new IdentityAuthManager({
+    apiBase: 'https://identity.example.com',
+    clientId: 'spa-client',
+    redirectUri: 'https://app.example.com/auth/callback',
+    tokenStorage: 'memory',
+  })
+  const rotated = deferred()
+  const revocationStarted = deferred()
+  const finishRevocation = deferred()
+  const revoked = []
+  const events = []
+  let refreshRequests = 0
+  let cookieLogouts = 0
+  auth.addEventListener(event => events.push(event.type))
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = new URL(url).pathname
+    const params = new URLSearchParams(init.body)
+    if (path === '/connect/token' && params.get('grant_type') === 'refresh_token') {
+      refreshRequests++
+      return rotated.promise
+    }
+    if (path === '/connect/token') {
+      return makeResponse({ json: { access_token: 'new-access', refresh_token: 'new-refresh' } })
+    }
+    if (path === '/connect/revoke') {
+      revoked.push([params.get('token_type_hint'), params.get('token')])
+      revocationStarted.resolve()
+      return finishRevocation.promise
+    }
+    if (path === '/auth/logout') {
+      cookieLogouts++
+      return makeResponse({ status: 204 })
+    }
+    throw new Error('Unexpected request: ' + path)
+  })
+
+  const expiring = makeJwt({ exp: Math.floor(Date.now() / 1000) })
+  auth.tokenManager.setTokens({ access_token: expiring, refresh_token: 'old-refresh' })
+  const refresh = auth.getAccessToken()
+  const logout = auth.logout()
+  const concurrentLogout = auth.logout()
+  assert.equal(auth.isAuthenticated(), false)
+  assert.equal(await auth.getAccessToken(), null)
+  await assert.rejects(auth.refreshTokens(), /Logout is in progress/)
+
+  rotated.resolve(makeResponse({ json: { access_token: 'rotated-access', refresh_token: 'rotated-refresh' } }))
+  await assert.rejects(refresh, /previous session/)
+  await revocationStarted.promise
+  await assert.rejects(auth.refreshTokens(), /Logout is in progress/)
+  await assert.rejects(auth.tokenManager.exchangeAuthorizationCode('old-code', 'old-verifier'), /Logout is in progress/)
+  assert.equal(refreshRequests, 1)
+  assert.deepEqual(revoked, [
+    ['refresh_token', 'old-refresh'],
+    ['refresh_token', 'rotated-refresh'],
+    ['access_token', expiring],
+    ['access_token', 'rotated-access'],
+  ])
+  finishRevocation.resolve(makeResponse({ status: 200 }))
+  await Promise.all([logout, concurrentLogout])
+  assert.equal(cookieLogouts, 1)
+  assert.deepEqual(events, ['logout'])
+  assert.equal(auth.tokenManager.getRefreshToken(), null)
+  assert.equal(await auth.getAccessToken(), null)
+
+  await auth.tokenManager.exchangeAuthorizationCode('new-code', 'new-verifier')
+  assert.equal(await auth.getAccessToken(), 'new-access')
+  assert.equal(auth.tokenManager.getRefreshToken(), 'new-refresh')
+})
+
+test('clearing a session discards stale refresh responses without clearing a subsequent sign-in', async (t) => {
+  const { TokenManager } = require('../dist/index.js')
+  const manager = new TokenManager({
+    apiBase: 'https://identity.example.com', clientId: 'spa-client',
+    redirectUri: 'https://app.example.com/auth/callback', tokenStorage: 'memory',
+  })
+  const oldRefresh = deferred()
+  t.mock.method(globalThis, 'fetch', async () => oldRefresh.promise)
+  manager.setTokens({ access_token: makeJwt({ exp: 1 }), refresh_token: 'old-refresh' })
+  const access = manager.ensureValidToken()
+  manager.clearTokens()
+  manager.setTokens({ access_token: 'new-access', refresh_token: 'new-refresh' })
+  oldRefresh.resolve(makeResponse({ json: { access_token: 'stale-access', refresh_token: 'stale-refresh' } }))
+  await assert.rejects(access, /previous session/)
+  assert.equal(manager.getAccessToken(), 'new-access')
+  assert.equal(manager.getRefreshToken(), 'new-refresh')
+})
+
 test('TokenManager enables auto-refresh when autoRefresh is omitted', async () => {
   const { TokenManager } = require('../dist/index.js')
   const originalFetch = globalThis.fetch

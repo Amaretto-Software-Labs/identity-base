@@ -23,6 +23,39 @@ public sealed class OrganizationRoleDelegation(
         return await CanAssignAsync(organizationId, actorId, changed, cancellationToken);
     }
 
+    public async Task<bool> CanEditPermissionsAsync(Guid organizationId, Guid? actorId, Guid roleId,
+        IEnumerable<string> requestedPermissions, CancellationToken cancellationToken)
+    {
+        if (!actorId.HasValue)
+        {
+            return false;
+        }
+
+        var current = await roles.GetPermissionsAsync(roleId, organizationId, cancellationToken);
+        var role = await roles.GetByIdAsync(roleId, cancellationToken);
+        if (role is null)
+        {
+            return false;
+        }
+        if (string.Equals(role.Name, options.Value.OwnerRoleName, StringComparison.OrdinalIgnoreCase))
+        {
+            var membership = await memberships.GetMembershipAsync(organizationId, actorId.Value, cancellationToken);
+            if (membership?.RoleAssignments.Any(assignment => assignment.RoleId == roleId) != true)
+            {
+                return false;
+            }
+        }
+
+        var desired = requestedPermissions.Select(name => name.Trim()).ToArray();
+        if (desired.Any(name => !options.Value.CanGrantPermission(name)))
+        {
+            throw new ArgumentException("One or more permissions cannot be granted by an organization role.", "permissions");
+        }
+
+        var actorPermissions = await permissions.GetOrganizationPermissionsAsync(organizationId, actorId.Value, cancellationToken);
+        return !current.Effective.Concat(desired).Except(actorPermissions, StringComparer.OrdinalIgnoreCase).Any();
+    }
+
     public async Task<bool> CanAssignAsync(Guid organizationId, Guid? actorId, IEnumerable<Guid>? roleIds,
         CancellationToken cancellationToken)
     {
