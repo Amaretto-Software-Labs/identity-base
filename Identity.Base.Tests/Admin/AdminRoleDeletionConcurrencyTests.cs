@@ -26,7 +26,8 @@ public partial class AdminRoleEndpointsTests
         var connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Foreign Keys=True;Default Timeout=1";
         await using var anchor = new SqliteConnection(connectionString);
         await anchor.OpenAsync();
-        var competingOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>().UseSqlite(connectionString).Options;
+        var competingOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
+            .UseSqlite(connectionString).Options;
         await using var competingDb = new IdentityRolesDbContext(competingOptions);
         await competingDb.Database.EnsureCreatedAsync();
         var role = new Role { Name = "ConcurrentRole" };
@@ -36,7 +37,7 @@ public partial class AdminRoleEndpointsTests
         competingDb.Database.SetCommandTimeout(1);
         var beforeDelete = new BeforeSerializableRoleDelete();
         var deleteCommand = new DuringRoleDelete();
-        var requestOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>()
+        var requestOptions = new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
             .UseSqlite(connectionString).AddInterceptors(beforeDelete, deleteCommand).Options;
         using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.AddScoped<IRoleDbContext>(_ => new IdentityRolesDbContext(requestOptions))));

@@ -19,7 +19,8 @@ public sealed class InMemoryRoleDeletionConcurrencyTests
         var root = new InMemoryDatabaseRoot();
         var name = Guid.NewGuid().ToString();
         IdentityRolesDbContext Open(params IInterceptor[] interceptors) =>
-            new(new DbContextOptionsBuilder<IdentityRolesDbContext>().UseInMemoryDatabase(name, root)
+            new(new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
+                .UseInMemoryDatabase(name, root)
                 .AddInterceptors(interceptors).Options);
 
         await using var verify = Open();
