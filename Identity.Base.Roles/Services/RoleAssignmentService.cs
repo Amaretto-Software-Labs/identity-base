@@ -24,6 +24,21 @@ public sealed class RoleAssignmentService : IRoleAssignmentService
 
     public async Task AssignRolesAsync(Guid userId, IEnumerable<string> roleNames, CancellationToken cancellationToken = default)
     {
+        await AssignRolesCoreAsync(userId, roleNames, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<bool> TryAssignRolesAsync(Guid userId, IEnumerable<string> roleNames,
+        Func<IReadOnlyCollection<string>, CancellationToken, Task<bool>> authorizeChanges,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(authorizeChanges);
+        return AssignRolesCoreAsync(userId, roleNames, authorizeChanges, cancellationToken);
+    }
+
+    private async Task<bool> AssignRolesCoreAsync(Guid userId, IEnumerable<string> roleNames,
+        Func<IReadOnlyCollection<string>, CancellationToken, Task<bool>>? authorizeChanges,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(roleNames);
 
         var desiredRoles = roleNames
@@ -39,6 +54,11 @@ public sealed class RoleAssignmentService : IRoleAssignmentService
 
         if (roles.Count != desiredRoles.Count)
         {
+            if (authorizeChanges is not null)
+            {
+                return false;
+            }
+
             var missing = desiredRoles.Except(roles.Select(r => r.Name), StringComparer.OrdinalIgnoreCase).ToList();
 
             if (_roleSeeder is not null && missing.Count > 0)
@@ -58,35 +78,30 @@ public sealed class RoleAssignmentService : IRoleAssignmentService
             }
         }
 
-        var existingAssignments = await _dbContext.UserRoles
+        var existingAssignments = await _dbContext.UserRoles.Include(ur => ur.Role)
             .Where(ur => ur.UserId == userId)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        // Remove assignments not desired anymore
-        foreach (var assignment in existingAssignments)
+        var desiredIds = roles.Select(role => role.Id).ToHashSet();
+        var existingIds = existingAssignments.Select(assignment => assignment.RoleId).ToHashSet();
+        var removals = existingAssignments.Where(assignment => !desiredIds.Contains(assignment.RoleId)).ToArray();
+        var additions = roles.Where(role => !existingIds.Contains(role.Id)).ToArray();
+
+        if (authorizeChanges is not null)
         {
-            if (!roles.Any(role => role.Id == assignment.RoleId))
+            var changedNames = removals.Select(assignment => assignment.Role.Name)
+                .Concat(additions.Select(role => role.Name)).ToArray();
+            if (!await authorizeChanges(changedNames, cancellationToken).ConfigureAwait(false))
             {
-                _dbContext.UserRoles.Remove(assignment);
+                return false;
             }
         }
 
-        // Add new assignments
-        var currentRoleIds = existingAssignments.Select(ur => ur.RoleId).ToHashSet();
-        foreach (var role in roles)
-        {
-            if (currentRoleIds.Add(role.Id))
-            {
-                _dbContext.UserRoles.Add(new UserRole
-                {
-                    UserId = userId,
-                    RoleId = role.Id
-                });
-            }
-        }
-
+        _dbContext.UserRoles.RemoveRange(removals);
+        _dbContext.UserRoles.AddRange(additions.Select(role => new UserRole { UserId = userId, RoleId = role.Id }));
         await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public async Task<IReadOnlyList<string>> GetUserRoleNamesAsync(Guid userId, CancellationToken cancellationToken = default)

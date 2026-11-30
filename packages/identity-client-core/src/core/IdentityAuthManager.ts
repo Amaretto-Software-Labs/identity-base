@@ -326,17 +326,12 @@ export class IdentityAuthManager {
   }
 
   async logout(): Promise<void> {
-    const revoke = (token: string, hint: string) => this.apiClient.fetch<void>('/connect/revoke', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: this.config.clientId, token, token_type_hint: hint }).toString(),
-    })
     await this.tokenManager.endSession(async (accessTokens, refreshTokens) => {
       try {
         const outcomes = await Promise.allSettled([
           this.apiClient.fetch<void>('/auth/logout', { method: 'POST' }),
-          ...Array.from(refreshTokens, token => revoke(token, 'refresh_token')),
-          ...Array.from(accessTokens, token => revoke(token, 'access_token')),
+          ...Array.from(refreshTokens, token => this.tokenManager.revokeToken(token, 'refresh_token')),
+          ...Array.from(accessTokens, token => this.tokenManager.revokeToken(token, 'access_token')),
         ])
         if (outcomes.some(result => result.status === 'rejected')) {
           throw new Error('The server could not confirm logout.')
@@ -450,22 +445,24 @@ export class IdentityAuthManager {
 
   // OAuth2 Authorization Code Flow
   async startAuthorization(): Promise<void> {
+    const generation = this.tokenManager.sharedGeneration
     const { challenge, verifier } = await generatePkce()
     const state = randomState()
 
-    this.pkceManager.persistPkce(verifier, state)
+    this.pkceManager.persistPkce(verifier, state, generation)
 
     const authUrl = this.apiClient.buildAuthorizationUrl(challenge, state)
     window.location.assign(authUrl)
   }
 
   async handleAuthorizationCallback(code: string, state: string): Promise<UserProfile> {
-    const verifier = this.pkceManager.consumePkce(state)
+    const generation = this.tokenManager.sharedGeneration
+    const verifier = this.pkceManager.consumePkce(state, generation)
     if (!verifier) {
       throw createError('PKCE verifier not found. Authorization may have been started in a different session.')
     }
 
-    const tokenResponse = await this.tokenManager.exchangeAuthorizationCode(code, verifier)
+    const tokenResponse = await this.tokenManager.exchangeAuthorizationCode(code, verifier, generation)
 
     this.emit({ type: 'token-refresh', token: tokenResponse.access_token })
 

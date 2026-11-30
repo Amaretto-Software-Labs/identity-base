@@ -30,16 +30,16 @@ export class PKCEManager {
   private storageKey = 'identity:pkce'
   private consumedKey = 'identity:pkce:consumed'
 
-  persistPkce(verifier: string, state: string): void {
+  persistPkce(verifier: string, state: string, generation = ''): void {
     try {
-      sessionStorage.setItem(this.storageKey, JSON.stringify({ verifier, state }))
+      sessionStorage.setItem(this.storageKey, JSON.stringify({ verifier, state, generation }))
       sessionStorage.removeItem(this.consumedKey) // Reset consumed flag
     } catch {
       // Silently fail if sessionStorage is not available
     }
   }
 
-  consumePkce(state: string): string | null {
+  consumePkce(state: string, generation = ''): string | null {
     try {
       // Check if already consumed to prevent double consumption
       if (sessionStorage.getItem(this.consumedKey)) {
@@ -49,9 +49,9 @@ export class PKCEManager {
       const stored = sessionStorage.getItem(this.storageKey)
       if (!stored) return null
 
-      const { verifier, state: storedState } = JSON.parse(stored)
+      const { verifier, state: storedState, generation: storedGeneration = '' } = JSON.parse(stored)
 
-      if (!storedState || !verifier || storedState !== state) {
+      if (!storedState || !verifier || storedState !== state || storedGeneration !== generation) {
         return null
       }
 

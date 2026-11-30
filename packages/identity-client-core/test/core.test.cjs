@@ -413,6 +413,166 @@ test('logout fences refreshes, drains rotated tokens for revocation, and permits
   assert.equal(auth.tokenManager.getRefreshToken(), 'new-refresh')
 })
 
+function mockBrowserStorage() {
+  const values = new Map()
+  return {
+    values,
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  }
+}
+
+function openSharedStorageTabs(t) {
+  const { IdentityAuthManager } = require('../dist/index.js')
+  const config = {
+    apiBase: 'https://identity.example.com', clientId: 'spa-client',
+    redirectUri: 'https://app.example.com/auth/callback', tokenStorage: 'localStorage',
+  }
+  const shared = mockBrowserStorage()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: shared })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
+  return { first: new IdentityAuthManager(config), second: new IdentityAuthManager(config), shared }
+}
+
+test('logout in another tab fences ongoing code and refresh exchanges and revokes their responses', async (t) => {
+  const { first, second, shared } = openSharedStorageTabs(t)
+  shared.setItem('identity:access_token', 'previous-access')
+  shared.setItem('identity:refresh_token', 'previous-refresh')
+  const pendingCode = deferred()
+  const pendingRefresh = deferred()
+  const revoked = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = new URL(url).pathname
+    const params = new URLSearchParams(init.body)
+    if (path === '/connect/token') {
+      return params.get('grant_type') === 'refresh_token' ? pendingRefresh.promise : pendingCode.promise
+    }
+    if (path === '/connect/revoke') revoked.push([params.get('token_type_hint'), params.get('token')])
+    return makeResponse({ status: 204 })
+  })
+
+  const codeResult = first.tokenManager.exchangeAuthorizationCode('code', 'verifier')
+  const refreshResult = first.refreshTokens()
+  await second.logout()
+  assert.equal(first.isAuthenticated(), false)
+
+  pendingCode.resolve(makeResponse({ json: { access_token: 'code-access', refresh_token: 'code-refresh' } }))
+  await assert.rejects(codeResult, /previous session/)
+  assert.equal(await first.getAccessToken(), null)
+  second.tokenManager.setTokens({ access_token: 'current-access', refresh_token: 'current-refresh' })
+  pendingRefresh.resolve(makeResponse({ json: { access_token: 'rotated-access', refresh_token: 'rotated-refresh' } }))
+  await assert.rejects(refreshResult, /previous session/)
+  assert.equal(await first.getAccessToken(), 'current-access')
+  assert.equal(first.tokenManager.getRefreshToken(), 'current-refresh')
+  assert.deepEqual(revoked.sort(), [
+    ['access_token', 'code-access'], ['refresh_token', 'code-refresh'],
+    ['access_token', 'previous-access'], ['refresh_token', 'previous-refresh'],
+    ['access_token', 'rotated-access'], ['refresh_token', 'rotated-refresh'],
+  ].sort())
+})
+
+test('logout interleaved with a storage write preserves credentials saved after logout', async (t) => {
+  const { first, second, shared } = openSharedStorageTabs(t)
+  const revoked = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (new URL(url).pathname === '/connect/token') {
+      return makeResponse({ json: { access_token: 'obsolete-access', refresh_token: 'obsolete-refresh' } })
+    }
+    if (new URL(url).pathname === '/connect/revoke') revoked.push(new URLSearchParams(init.body).get('token'))
+    return makeResponse({ status: 204 })
+  })
+  let logout
+  const setItem = shared.setItem
+  shared.setItem = (key, value) => {
+    if (value === 'obsolete-access') {
+      logout = second.logout()
+      first.tokenManager.setTokens({ access_token: 'current-access', refresh_token: 'current-refresh' })
+    }
+    setItem(key, value)
+  }
+
+  await assert.rejects(first.tokenManager.exchangeAuthorizationCode('code', 'verifier'), /previous session/)
+  await logout
+  assert.equal(await second.getAccessToken(), 'current-access')
+  assert.equal(second.tokenManager.getRefreshToken(), 'current-refresh')
+  assert.deepEqual(revoked.sort(), ['obsolete-access', 'obsolete-refresh'])
+  assert.ok(![...shared.values.values()].some(value => value.startsWith('obsolete-')))
+})
+
+test('logout revokes credentials published between its first snapshot and generation change', async (t) => {
+  const { first, second, shared } = openSharedStorageTabs(t)
+  const revoked = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (new URL(url).pathname === '/connect/revoke') revoked.push(new URLSearchParams(init.body).get('token'))
+    return makeResponse({ status: 204 })
+  })
+  first.tokenManager.setTokens({ access_token: 'old-access', refresh_token: 'old-refresh' })
+  const setItem = shared.setItem
+  shared.setItem = (key, value) => {
+    if (key === 'identity:session_generation') {
+      first.tokenManager.setTokens({ access_token: 'rotated-access', refresh_token: 'rotated-refresh' })
+    }
+    setItem(key, value)
+  }
+
+  await second.logout()
+  assert.equal(first.isAuthenticated(), false)
+  assert.deepEqual(revoked.sort(), ['old-access', 'old-refresh', 'rotated-access', 'rotated-refresh'])
+})
+
+test('a rejected logout marker still clears credentials and requests server logout and revocation', async (t) => {
+  const { first, second, shared } = openSharedStorageTabs(t)
+  first.tokenManager.setTokens({ access_token: 'old-access', refresh_token: 'old-refresh' })
+  shared.setItem = () => { throw new Error('Storage quota exceeded') }
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(new URLSearchParams(init.body).get('token') || new URL(url).pathname)
+    return makeResponse({ status: 204 })
+  })
+
+  await assert.rejects(second.logout(), /could not confirm logout in shared storage/)
+  assert.equal(first.isAuthenticated(), false)
+  assert.deepEqual(requests.sort(), ['/auth/logout', 'old-access', 'old-refresh'])
+})
+
+test('a PKCE callback started before another tab logged out cannot exchange a code', async (t) => {
+  const { first, second } = openSharedStorageTabs(t)
+  const firstSession = mockBrowserStorage()
+  const secondSession = mockBrowserStorage()
+  const originalSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const useSession = value => Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value })
+  let redirect
+  useSession(firstSession)
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true, value: { location: { assign: url => { redirect = new URL(url) } } },
+  })
+  t.after(() => {
+    if (originalSession) Object.defineProperty(globalThis, 'sessionStorage', originalSession)
+    else delete globalThis.sessionStorage
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else delete globalThis.window
+  })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(new URL(url).pathname)
+    return makeResponse({ status: 204 })
+  })
+
+  await first.startAuthorization()
+  useSession(secondSession)
+  await second.logout()
+  useSession(firstSession)
+  await assert.rejects(first.handleAuthorizationCallback('code', redirect.searchParams.get('state')), /PKCE verifier/)
+  assert.deepEqual(requests, ['/auth/logout'])
+  assert.equal(first.isAuthenticated(), false)
+})
+
 test('clearing a session discards stale refresh responses without clearing a subsequent sign-in', async (t) => {
   const { TokenManager } = require('../dist/index.js')
   const manager = new TokenManager({

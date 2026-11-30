@@ -1,6 +1,6 @@
 import type { TokenStorage, TokenResponse, IdentityConfig } from './types'
 import { ApiClient } from './ApiClient'
-import { createTokenStorage } from '../utils/storage'
+import { createTokenStorage, LocalStorageTokenStorage } from '../utils/storage'
 
 export class TokenManager {
   private storage: TokenStorage
@@ -27,10 +27,20 @@ export class TokenManager {
 
   setTokens(tokenResponse: TokenResponse): void {
     if (this.logoutPromise) throw new Error('Logout is in progress.')
-    this.storage.setToken(tokenResponse.access_token)
-    if (tokenResponse.refresh_token) {
-      this.storage.setRefreshToken(tokenResponse.refresh_token)
+    if (!this.storeTokens(tokenResponse, this.sharedGeneration)) throw new Error('The session changed while storing tokens.')
+  }
+
+  get sharedGeneration(): string {
+    return this.storage instanceof LocalStorageTokenStorage ? this.storage.getGeneration() : ''
+  }
+
+  private storeTokens(tokens: TokenResponse, sharedGeneration: string): boolean {
+    if (this.storage instanceof LocalStorageTokenStorage) {
+      return this.storage.writeTokens(sharedGeneration, tokens.access_token, tokens.refresh_token || undefined)
     }
+    this.storage.setToken(tokens.access_token)
+    if (tokens.refresh_token) this.storage.setRefreshToken(tokens.refresh_token)
+    return true
   }
 
   async finishPendingRefresh(): Promise<void> {
@@ -52,7 +62,15 @@ export class TokenManager {
     const refresh = this.getRefreshToken()
     const accessTokens = new Set(access ? [access] : [])
     const refreshTokens = new Set(refresh ? [refresh] : [])
-    this.clearTokens()
+    let invalidated = true
+    try {
+      this.clearSession((lastAccess, lastRefresh) => {
+        if (lastAccess) accessTokens.add(lastAccess)
+        if (lastRefresh) refreshTokens.add(lastRefresh)
+      })
+    } catch {
+      invalidated = false
+    }
 
     const responses = await Promise.allSettled(this.tokenRequests)
     for (const result of responses) {
@@ -62,15 +80,21 @@ export class TokenManager {
       }
     }
     await revoke(accessTokens, refreshTokens)
+    if (!invalidated) throw new Error('The browser could not confirm logout in shared storage.')
   }
 
   clearTokens(): void {
+    this.clearSession()
+  }
+
+  private clearSession(collect?: (access: string | null, refresh: string | null) => void): void {
     this.sessionGeneration++
-    this.storage.clear()
+    if (this.storage instanceof LocalStorageTokenStorage) this.storage.clear(collect)
+    else this.storage.clear()
     this.refreshPromise = null
   }
 
-  async exchangeAuthorizationCode(code: string, codeVerifier: string): Promise<TokenResponse> {
+  async exchangeAuthorizationCode(code: string, codeVerifier: string, sharedGeneration = this.sharedGeneration): Promise<TokenResponse> {
     const form = new URLSearchParams({
       grant_type: 'authorization_code',
       code,
@@ -79,17 +103,18 @@ export class TokenManager {
       client_id: this.config.clientId,
     })
 
-    return this.requestTokens(form)
+    return this.requestTokens(form, sharedGeneration)
   }
 
   async refreshAccessToken(): Promise<string> {
     if (this.logoutPromise) throw new Error('Logout is in progress.')
     if (this.refreshPromise) return this.refreshPromise
 
+    const sharedGeneration = this.sharedGeneration
     const refreshToken = this.getRefreshToken()
     if (!refreshToken) throw new Error('No refresh token available')
 
-    const pending = this.performTokenRefresh(refreshToken)
+    const pending = this.performTokenRefresh(refreshToken, sharedGeneration)
     this.refreshPromise = pending
     try {
       return await pending
@@ -98,20 +123,21 @@ export class TokenManager {
     }
   }
 
-  private async performTokenRefresh(refreshToken: string): Promise<string> {
+  private async performTokenRefresh(refreshToken: string, sharedGeneration: string): Promise<string> {
     const form = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
       client_id: this.config.clientId,
     })
 
-    const result = await this.requestTokens(form, refreshToken)
+    const result = await this.requestTokens(form, sharedGeneration, refreshToken)
     return result.access_token
   }
 
-  private async requestTokens(form: URLSearchParams, expectedRefreshToken?: string): Promise<TokenResponse> {
+  private async requestTokens(form: URLSearchParams, sharedGeneration: string, expectedRefreshToken?: string): Promise<TokenResponse> {
     if (this.logoutPromise) throw new Error('Logout is in progress.')
     const generation = this.sessionGeneration
+    if (sharedGeneration !== this.sharedGeneration) throw new Error('The token request belongs to a previous session.')
     const request = this.apiClient.fetch<TokenResponse>('/connect/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -121,17 +147,49 @@ export class TokenManager {
     try {
       const tokens = await request
       if (generation !== this.sessionGeneration ||
-          (expectedRefreshToken !== undefined && expectedRefreshToken !== this.getRefreshToken())) {
+          (expectedRefreshToken !== undefined && expectedRefreshToken !== this.getRefreshToken()) ||
+          !this.storeTokens(tokens, sharedGeneration)) {
+        // A logout on this manager already drains the response. Another tab
+        // cannot see our request, so the receiving tab must revoke it.
+        if (!this.logoutPromise) {
+          const revocations = [this.revokeToken(tokens.access_token, 'access_token')]
+          if (tokens.refresh_token) revocations.push(this.revokeToken(tokens.refresh_token, 'refresh_token'))
+          const outcomes = await Promise.allSettled(revocations)
+          if (outcomes.some(result => result.status === 'rejected')) {
+            throw new Error('The server could not confirm token revocation for the previous session.')
+          }
+        }
         throw new Error('The token request belongs to a previous session.')
       }
-      this.setTokens(tokens)
       return tokens
     } finally {
       this.tokenRequests.delete(request)
     }
   }
 
+  revokeToken(token: string, hint: 'access_token' | 'refresh_token'): Promise<void> {
+    return this.apiClient.fetch<void>('/connect/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: this.config.clientId, token, token_type_hint: hint }).toString(),
+    })
+  }
+
+  private clearExpiredTokens(generation: string): void {
+    if (this.storage instanceof LocalStorageTokenStorage) {
+      // Automatic expiry cleanup may have raced a sign-in following logout.
+      // Evict only the session whose token was inspected.
+      if (generation !== this.sharedGeneration) return
+      this.sessionGeneration++
+      this.storage.removeTokens(generation)
+      this.refreshPromise = null
+    } else {
+      this.clearTokens()
+    }
+  }
+
   async ensureValidToken(): Promise<string | null> {
+    const sharedGeneration = this.sharedGeneration
     const accessToken = this.getAccessToken()
     if (!accessToken) {
       return null
@@ -148,7 +206,7 @@ export class TokenManager {
 
     if (!(this.config.autoRefresh ?? true)) {
       if (isExpired) {
-        this.clearTokens()
+        this.clearExpiredTokens(sharedGeneration)
         return null
       }
 
@@ -164,7 +222,9 @@ export class TokenManager {
     try {
       return await this.refreshAccessToken()
     } catch (error) {
-      if (generation === this.sessionGeneration && refresh === this.getRefreshToken()) this.clearTokens()
+      if (generation === this.sessionGeneration && refresh === this.getRefreshToken()) {
+        this.clearExpiredTokens(sharedGeneration)
+      }
       throw error
     }
   }

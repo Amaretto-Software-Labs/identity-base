@@ -1055,16 +1055,6 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         var normalizedRoles = NormalizeRoleNames(request.Roles);
 
-        var existing = await roleAssignmentService.GetUserRoleNamesAsync(id, cancellationToken);
-        var protectedRemovals = existing.Intersect(roleOptions.Value.DefaultAdminRoles, StringComparer.OrdinalIgnoreCase)
-            .Except(normalizedRoles, StringComparer.OrdinalIgnoreCase);
-        var controlledRoles = normalizedRoles.Concat(protectedRemovals).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (controlledRoles.Length > 0 && !await CanDelegateRolesAsync(principal, controlledRoles,
-            authorization, roleDbContext, roleOptions.Value, cancellationToken))
-        {
-            return Results.Forbid();
-        }
-
         var lifecycleContext = new UserLifecycleContext(
             UserLifecycleEvent.RolesUpdated,
             user,
@@ -1076,13 +1066,25 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         try
         {
-            await lifecycleDispatcher.EnsureCanUpdateRolesAsync(lifecycleContext, cancellationToken);
+            var applied = await roleAssignmentService.TryAssignRolesAsync(user.Id, normalizedRoles, async (changedRoles, token) =>
+            {
+                if (!await CanDelegateRolesAsync(principal, changedRoles, authorization, roleDbContext, roleOptions.Value, token))
+                {
+                    return false;
+                }
+
+                await lifecycleDispatcher.EnsureCanUpdateRolesAsync(lifecycleContext, token);
+                return true;
+            }, cancellationToken);
+            if (!applied)
+            {
+                return Results.Forbid();
+            }
         }
         catch (LifecycleHookRejectedException exception)
         {
             return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
         }
-        await roleAssignmentService.AssignRolesAsync(user.Id, normalizedRoles, cancellationToken).ConfigureAwait(false);
 
         await auditLogger.LogAsync(
             AuditEventTypes.AdminUserRolesUpdated,

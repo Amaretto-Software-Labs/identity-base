@@ -310,7 +310,7 @@ public class UserListenerTests : IClassFixture<IdentityApiFactory>
 
         var updateResponse = await client.PutAsJsonAsync($"/admin/users/{targetUserId:D}/roles", new
         {
-            roles = new[] { "IdentityAdmin" }
+            roles = new[] { "StandardUser", "IdentityAdmin" }
         });
         var updateBody = await updateResponse.Content.ReadAsStringAsync();
         updateResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent, updateBody);
