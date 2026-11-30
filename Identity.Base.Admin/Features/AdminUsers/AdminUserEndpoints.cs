@@ -1049,10 +1049,11 @@ namespace Identity.Base.Admin.Features.AdminUsers;
 
         var normalizedRoles = NormalizeRoleNames(request.Roles);
 
-        var changes = (await roleAssignmentService.GetUserRoleNamesAsync(id, cancellationToken))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        changes.SymmetricExceptWith(normalizedRoles);
-        if (changes.Count > 0 && !await CanDelegateRolesAsync(principal, changes,
+        var existing = await roleAssignmentService.GetUserRoleNamesAsync(id, cancellationToken);
+        var protectedRemovals = existing.Intersect(roleOptions.Value.DefaultAdminRoles, StringComparer.OrdinalIgnoreCase)
+            .Except(normalizedRoles, StringComparer.OrdinalIgnoreCase);
+        var controlledRoles = normalizedRoles.Concat(protectedRemovals).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (controlledRoles.Length > 0 && !await CanDelegateRolesAsync(principal, controlledRoles,
             authorization, roleDbContext, roleOptions.Value, cancellationToken))
         {
             return Results.Forbid();

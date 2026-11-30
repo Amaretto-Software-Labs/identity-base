@@ -527,6 +527,7 @@ public class ExternalAuthenticationTests : IClassFixture<IdentityApiFactory>
 
     [Theory]
     [InlineData("//evil.com")]
+    [InlineData(@"/\external.test")]
     [InlineData("https://evil.com/callback")]
     [InlineData("http://evil.com/callback")]
     [InlineData("client/callback")]

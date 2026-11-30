@@ -88,6 +88,9 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
         {
+            // Parallel integration scenarios share TestServer's single loopback address.
+            services.PostConfigure<global::Identity.Base.Features.Security.AccountRequestLimitOptions>(limits =>
+                limits.RequestsPerAddressPerMinute = 5000);
             services.RemoveAll(typeof(ITemplatedEmailSender));
             services.AddSingleton<FakeEmailSender>(_ => EmailSender);
             services.AddSingleton<ITemplatedEmailSender>(provider => provider.GetRequiredService<FakeEmailSender>());
