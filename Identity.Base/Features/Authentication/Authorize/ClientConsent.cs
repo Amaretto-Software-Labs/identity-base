@@ -47,7 +47,9 @@ internal static class ClientConsent
 
         var needsApproval = request.HasPromptValue(PromptValues.Consent) || consent == ConsentTypes.Systematic
             || (grant is null && consent != ConsentTypes.Implicit);
-        if (needsApproval)
+        var hostApproved = consent is ConsentTypes.Explicit or ConsentTypes.Systematic
+            && context.Features.Get<VerifiedClientConsent>()?.Covers(subject, request) == true;
+        if (needsApproval && !hostApproved)
         {
             if (request.HasPromptValue(PromptValues.None))
             {

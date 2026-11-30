@@ -41,6 +41,8 @@ Seeded OAuth applications default to explicit consent. After sign-in and MFA, th
 
 For a trusted first-party client that should skip the usual prompt, set `ConsentType` to `implicit` on its entry in `OpenIddict.Applications` and restart the host. An explicit `prompt=consent` still requests approval. With `prompt=none`, the endpoint returns `consent_required` when interaction would be necessary.
 
+Hosts with their own interactive consent page can set the server-side `VerifiedClientConsent` HTTP feature after validating the signed-in user’s approval. Identity.Base accepts it only for the matching user, client, callback, scopes and resources on that request. Pre-provisioned external consent still requires its permanent grant.
+
 Anonymous account and email endpoints apply per-address and per-instance limits. Configure `AccountRequestLimits:RequestsPerAddressPerMinute` and `AccountRequestLimits:RequestsPerInstancePerMinute` for the host's capacity. Configure trusted forwarded client addresses when deploying behind a proxy.
 
 
