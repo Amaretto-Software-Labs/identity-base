@@ -39,7 +39,7 @@ No packages are published automatically during validation runs.
 ## Checklist before shipping
 
 - [ ] CI build on `main` is green.
-- [ ] The NuGet.org trusted-publishing policy for `amarettosoftware` names repository `Amaretto-Software-Labs/identity-base` and workflow `ci.yml`. Leave its environment empty to match the release job. The login defaults to the NuGet profile `amarettosoftware`. If another individual created the policy on behalf of the package owner, set the Actions variable `NUGET_USER` to that individual’s NuGet profile name.
+- [ ] Configure the NuGet.org trusted-publishing policy for repository `Amaretto-Software-Labs/identity-base` and workflow `ci.yml`. Leave the environment empty to match the release job. Store the NuGet profile name that created the policy in the GitHub Actions secret `NUGET_USER`.
 - [ ] npm trusted-publishing configuration matches this repository/workflow, and the release job retains `id-token: write`, when publishing npm packages.
 - [ ] Host migration notes cover model changes in `AppDbContext`, `IdentityRolesDbContext`, `OrganizationDbContext`, and `ServicePrincipalDbContext`.
 - [ ] (Optional) Run `nbgv prepare-release` / `nbgv tag` to produce the final SemVer and commit tag.
