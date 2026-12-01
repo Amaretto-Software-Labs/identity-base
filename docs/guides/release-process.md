@@ -30,7 +30,7 @@ No packages are published automatically during validation runs.
 2. From GitHub, trigger **Actions → CI → Run workflow** on the desired ref.
 3. Optional inputs:
    - `package-version` – override the computed SemVer (normally omit if you tagged the commit).
-   - `publish-to-nuget` – set to `true` to push `.nupkg`/`.snupkg` files to NuGet (requires `NUGET_API_KEY` secret).
+   - `publish-to-nuget` – set to `true` to push the packed NuGet libraries using the short-lived key issued by NuGet.org.
    - `publish-to-npm` – set to `true` to publish the npm packages through npm trusted publishing/OIDC with provenance. Configure the matching GitHub repository/workflow at npm; no npm token is consumed by the current job.
 4. The workflow reuses the validation steps, aligns npm package versions via Node scripts, and pushes the NuGet packages plus all npm packages to the selected registries.
 
@@ -39,7 +39,7 @@ No packages are published automatically during validation runs.
 ## Checklist before shipping
 
 - [ ] CI build on `main` is green.
-- [ ] `NUGET_API_KEY` exists when publishing NuGet packages.
+- [ ] The NuGet.org trusted-publishing policy for `amarettosoftware` names repository `Amaretto-Software-Labs/identity-base` and workflow `ci.yml`. Leave its environment empty to match the release job. The login defaults to the NuGet profile `amarettosoftware`. If another individual created the policy on behalf of the package owner, set the Actions variable `NUGET_USER` to that individual’s NuGet profile name.
 - [ ] npm trusted-publishing configuration matches this repository/workflow, and the release job retains `id-token: write`, when publishing npm packages.
 - [ ] Host migration notes cover model changes in `AppDbContext`, `IdentityRolesDbContext`, `OrganizationDbContext`, and `ServicePrincipalDbContext`.
 - [ ] (Optional) Run `nbgv prepare-release` / `nbgv tag` to produce the final SemVer and commit tag.
