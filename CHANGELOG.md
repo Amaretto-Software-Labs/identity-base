@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 (2026-12-01)
+
+### Authorization and compatibility
+
+- The issuer reserves the OAuth scope and audience `identity.admin`. The client must be registered for the scope, and the user or managed service principal must hold the permission of the same name through a current global role. Code exchange and refresh recheck the grant. Previously issued access tokens follow their existing expiry and revocation policy.
+- **Admin hosts upgrading from 0.9.6:** add `identity.admin` to `Permissions:Definitions` and the global roles that need it. Keep each role’s endpoint permissions. A managed service principal needs its own role assignment and a client registration permitted to request the scope. Additional product scopes can be protected individually through `Roles:RequiredGlobalPermissionByScope`.
+- Organization permissions are filtered through `Organizations:RoleOptions:AssignablePermissions` on write and when resolving stored grants. Include the product permissions your organization roles legitimately delegate. Remove `identity.admin` from the allowlist and organization seed roles before startup. A stored organization assignment cannot satisfy the global grant.
+- Role editors must hold the permissions they add or remove. Assigning or removing a configured default admin role also requires the operator to hold that role. These delegation checks cover global user and service-principal assignments and credential issuance. Conflicting membership changes can return HTTP 409. Reload current assignments before retrying.
+
+### Interaction and deployment
+
+- Seeded OAuth applications default to explicit consent. After sign-in and MFA, approval is remembered for that user, client, and set of scopes. Configure `OpenIddict:Applications` entries for trusted first-party clients with `ConsentType` set to `implicit` to keep their usual sign-in flow. The samples demonstrate explicit consent.
+- Production hosts require HTTPS. At a TLS-terminating proxy, forward the original scheme from a trusted proxy address or network. Anonymous account and email routes have per-address and per-instance rate limits. User bearer tokens for account endpoints require both the `identity.api` scope and audience.
+- External-provider sign-in respects MFA, account eligibility, and lockout. Administrative mutation auditing requires an authenticated actor and a durable audit sink. The roles package registers the built-in sink.
+- Browser SDKs coordinate logout with pending token requests and shared browser storage. Angular token and organization-header attachment rules match the destination origin and path. Review any rules that relied on a partial URL prefix.
+- Custom role, membership, and invitation stores must support the new additive and conditional operations. Built-in stores implement them. See the [admin operations guide](docs/guides/admin-operations-guide.md) and [organization package guide](docs/packages/identity-base-organizations/index.md) for the contracts.
+
 ## 0.9.5
 
 - Dispatch registration lifecycle hooks for users created through external authentication providers.
