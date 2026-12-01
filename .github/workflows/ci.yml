@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       publish-to-nuget:
-        description: 'Publish packed NuGet packages (requires secrets.NUGET_API_KEY)'
+        description: 'Publish NuGet packages using NuGet.org trusted publishing (OIDC)'
         required: false
         default: false
         type: boolean
@@ -23,7 +23,6 @@ on:
         type: boolean
 
 permissions:
-  id-token: write  # Required for OIDC
   contents: read
   
 env:
@@ -476,14 +475,13 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ env.PACKAGE_VERSION }}
         run: |
-          dotnet pack Identity.Base/Identity.Base.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.Roles/Identity.Base.Roles.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.Admin/Identity.Base.Admin.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.Organizations/Identity.Base.Organizations.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.ServicePrincipals/Identity.Base.ServicePrincipals.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.AspNet/Identity.Base.AspNet.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.Email.MailJet/Identity.Base.Email.MailJet.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
-          dotnet pack Identity.Base.Email.SendGrid/Identity.Base.Email.SendGrid.csproj --configuration Release --no-build -p:ContinuousIntegrationBuild=true -p:PackageVersion=$PACKAGE_VERSION -p:Version=$PACKAGE_VERSION -o artifacts
+          for project in Identity.Base Identity.Base.Roles Identity.Base.Admin Identity.Base.Organizations \
+                         Identity.Base.ServicePrincipals Identity.Base.AspNet Identity.Base.Email.MailJet Identity.Base.Email.SendGrid; do
+            dotnet pack "$project/$project.csproj" --configuration Release --no-build \
+              -p:ContinuousIntegrationBuild=true -p:IdentityBaseReleasePackageVersion="$PACKAGE_VERSION" -o artifacts
+            # NuGet omits SemVer build metadata from the archive filename.
+            test -f "artifacts/$project.${PACKAGE_VERSION%%+*}.nupkg"
+          done
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -800,8 +798,15 @@ jobs:
           npm publish --provenance --access public
           popd >/dev/null
 
+      - name: Authenticate to NuGet.org
+        if: inputs.publish-to-nuget
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish packages to NuGet
-        if: github.event.inputs.publish-to-nuget == 'true'
+        if: inputs.publish-to-nuget
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: dotnet nuget push artifacts/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

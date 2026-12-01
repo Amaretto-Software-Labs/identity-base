@@ -1,0 +1,10 @@
+<Project>
+  <!-- Apply the release dispatch version after Nerdbank.GitVersioning computes package and project-reference versions. -->
+  <Target Name="SetIdentityBaseReleasePackageVersion" AfterTargets="GetBuildVersion"
+          Condition="'$(IdentityBaseReleasePackageVersion)' != ''">
+    <PropertyGroup>
+      <PackageVersion>$(IdentityBaseReleasePackageVersion)</PackageVersion>
+      <NuGetPackageVersion>$(IdentityBaseReleasePackageVersion)</NuGetPackageVersion>
+    </PropertyGroup>
+  </Target>
+</Project>
