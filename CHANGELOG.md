@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.11.0)
+## 0.11.0 (2026-12-20)
 
 - **Breaking runtime change.** All eight NuGet packages now require .NET 10. Align EF Core references with 10.0.16. The reference host, Docker image, EF tools and Aspire samples use the new runtime.
 - **Schema change.** Include the additive user passkey migration even when passkey sign-in is off. Hosts that own their migrations must scaffold and review the change. See the [0.11 upgrade guide](docs/guides/upgrade-0.11.md).
