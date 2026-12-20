@@ -17,7 +17,7 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.App
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -132,6 +132,43 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.App
                         .HasDatabaseName("IX_OrgSample_Users_NormalizedUserName");
 
                     b.ToTable("OrgSample_Users", (string)null);
+                });
+
+            modelBuilder.Entity("Identity.Base.Identity.ApplicationUserPasskey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("CredentialId")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CredentialId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OrgSample_UserPasskeys_CredentialId");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_OrgSample_UserPasskeys_UserId");
+
+                    b.ToTable("OrgSample_UserPasskeys", (string)null);
                 });
 
             modelBuilder.Entity("Identity.Base.OpenIddict.OpenIddictApplication", b =>
@@ -414,6 +451,57 @@ namespace OrgSampleApi.Hosting.Infrastructure.Migrations.App
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("OrgSample_UserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Identity.Base.Identity.ApplicationUserPasskey", b =>
+                {
+                    b.HasOne("Identity.Base.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.OwnsOne("Microsoft.AspNetCore.Identity.IdentityPasskeyData", "Data", b1 =>
+                        {
+                            b1.Property<Guid>("ApplicationUserPasskeyId");
+
+                            b1.Property<byte[]>("AttestationObject")
+                                .IsRequired();
+
+                            b1.Property<byte[]>("ClientDataJson")
+                                .IsRequired();
+
+                            b1.Property<DateTimeOffset>("CreatedAt");
+
+                            b1.Property<bool>("IsBackedUp");
+
+                            b1.Property<bool>("IsBackupEligible");
+
+                            b1.Property<bool>("IsUserVerified");
+
+                            b1.Property<string>("Name");
+
+                            b1.Property<byte[]>("PublicKey")
+                                .IsRequired();
+
+                            b1.Property<long>("SignCount");
+
+                            b1.PrimitiveCollection<string>("Transports");
+
+                            b1.HasKey("ApplicationUserPasskeyId");
+
+                            b1.ToTable("OrgSample_UserPasskeys");
+
+                            b1
+                                .ToJson("Data")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("ApplicationUserPasskeyId");
+                        });
+
+                    b.Navigation("Data")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Identity.Base.OpenIddict.OpenIddictAuthorization", b =>

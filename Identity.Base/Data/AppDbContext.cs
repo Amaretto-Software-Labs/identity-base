@@ -10,7 +10,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Identity.Base.Data;
 
 public class AppDbContext(DbContextOptions<AppDbContext> options)
-    : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
+    : IdentityDbContext<ApplicationUser, ApplicationRole, Guid,
+        IdentityUserClaim<Guid>, IdentityUserRole<Guid>, IdentityUserLogin<Guid>,
+        IdentityRoleClaim<Guid>, IdentityUserToken<Guid>, ApplicationUserPasskey>(options)
 {
     public DbSet<OpenIddictApplication> OpenIddictApplications => Set<OpenIddictApplication>();
     public DbSet<OpenIddictAuthorization> OpenIddictAuthorizations => Set<OpenIddictAuthorization>();
@@ -22,6 +24,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
         ConfigureTableNaming(modelBuilder);
+        ConfigurePasskeys(modelBuilder);
 
         var customizationOptions = this.GetService<IDbContextOptions>()
                 ?.FindExtension<IdentityBaseModelCustomizationOptionsExtension>()
@@ -73,5 +76,61 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         modelBuilder.Entity<OpenIddictAuthorization>().ToTable(IdentityDbNamingHelper.Table(prefix, "OpenIddictAuthorizations"));
         modelBuilder.Entity<OpenIddictScope>().ToTable(IdentityDbNamingHelper.Table(prefix, "OpenIddictScopes"));
         modelBuilder.Entity<OpenIddictToken>().ToTable(IdentityDbNamingHelper.Table(prefix, "OpenIddictTokens"));
+    }
+
+    private void ConfigurePasskeys(ModelBuilder builder)
+    {
+        // Identity v3 sets shorter defaults for existing keys. Preserve the 0.10 column widths.
+        builder.Entity<ApplicationUser>().Property(user => user.PhoneNumber).Metadata.SetMaxLength(null);
+        var login = builder.Entity<IdentityUserLogin<Guid>>();
+        login.Property(row => row.LoginProvider).Metadata.SetMaxLength(null);
+        login.Property(row => row.ProviderKey).Metadata.SetMaxLength(null);
+        var token = builder.Entity<IdentityUserToken<Guid>>();
+        token.Property(row => row.LoginProvider).Metadata.SetMaxLength(null);
+        token.Property(row => row.Name).Metadata.SetMaxLength(null);
+
+        var prefix = IdentityDbNamingHelper.ResolveTablePrefix(this);
+        var passkey = builder.Entity<ApplicationUserPasskey>();
+        passkey.ToTable(IdentityDbNamingHelper.Table(prefix, "UserPasskeys"));
+        passkey.HasKey(row => row.Id);
+        passkey.Property(row => row.Id).ValueGeneratedNever();
+        passkey.Property(row => row.CredentialId).HasMaxLength(1024).IsRequired();
+        passkey.HasIndex(row => row.CredentialId).IsUnique()
+            .HasDatabaseName(IdentityDbNamingHelper.Index(prefix, "UserPasskeys_CredentialId"));
+        passkey.HasIndex(row => row.UserId)
+            .HasDatabaseName(IdentityDbNamingHelper.Index(prefix, "UserPasskeys_UserId"));
+        passkey.Property(row => row.ConcurrencyStamp).HasMaxLength(32).IsRequired().IsConcurrencyToken();
+        // Keep the model identical for standalone design-time factories without Identity DI.
+        passkey.HasOne<ApplicationUser>().WithMany().HasForeignKey(row => row.UserId).IsRequired();
+        passkey.OwnsOne(row => row.Data).ToJson();
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampPasskeyChanges();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampPasskeyChanges();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void StampPasskeyChanges()
+    {
+        foreach (var entry in ChangeTracker.Entries<ApplicationUserPasskey>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedAt = entry.Entity.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+            else if (entry.State == EntityState.Modified ||
+                entry.State == EntityState.Unchanged && entry.Reference(row => row.Data).TargetEntry?.State == EntityState.Modified)
+            {
+                entry.Property(row => row.UpdatedAt).CurrentValue = DateTimeOffset.UtcNow;
+                entry.Property(row => row.ConcurrencyStamp).CurrentValue = Guid.NewGuid().ToString("N");
+            }
+        }
     }
 }

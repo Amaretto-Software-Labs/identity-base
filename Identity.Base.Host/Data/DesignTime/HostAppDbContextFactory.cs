@@ -2,6 +2,7 @@ using Identity.Base.Data;
 using Identity.Base.Host.Extensions;
 using Identity.Base.OpenIddict;
 using Identity.Base.Options;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.Configuration;
@@ -30,6 +31,7 @@ internal sealed class HostAppDbContextFactory : IDesignTimeDbContextFactory<AppD
             nameof(AppDbContext));
 
         var services = new ServiceCollection();
+        services.Configure<IdentityOptions>(options => options.Stores.SchemaVersion = IdentitySchemaVersions.Version3);
         services.AddSingleton<IOptions<IdentityDbNamingOptions>>(Microsoft.Extensions.Options.Options.Create(new IdentityDbNamingOptions
         {
             TablePrefix = TablePrefix
@@ -63,6 +65,7 @@ internal sealed class HostAppDbContextFactory : IDesignTimeDbContextFactory<AppD
 
         var builder = new DbContextOptionsBuilder<AppDbContext>()
             .UseInternalServiceProvider(serviceProvider)
+            .UseApplicationServiceProvider(serviceProvider)
             .UseHostProvider(configuration, migrationsAssembly);
 
         return new AppDbContext(builder.Options);

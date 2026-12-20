@@ -254,6 +254,7 @@ public sealed class IdentityBaseBuilder
         Services
             .AddIdentityCore<ApplicationUser>(options =>
             {
+                options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
                 options.Password.RequireDigit = true;
                 options.Password.RequireLowercase = true;
                 options.Password.RequireUppercase = true;
@@ -273,6 +274,10 @@ public sealed class IdentityBaseBuilder
             .AddClaimsPrincipalFactory<ApplicationUserClaimsPrincipalFactory>()
             .AddSignInManager()
             .AddDefaultTokenProviders();
+
+        Services.AddOptions<PasskeyOptions>().ValidateDataAnnotations().ValidateOnStart();
+        Services.AddSingleton<IValidateOptions<PasskeyOptions>, PasskeyOptionsValidator>();
+        Services.AddSingleton<IConfigureOptions<IdentityPasskeyOptions>, PasskeyIdentityOptionsConfigurator>();
 
         Services.Configure<DataProtectionTokenProviderOptions>(options =>
         {
@@ -513,6 +518,8 @@ public sealed class IdentityBaseBuilder
                 .BindConfiguration(RegistrationOptions.SectionName)
                 .ValidateDataAnnotations()
                 .ValidateOnStart();
+
+            services.AddOptions<PasskeyOptions>().BindConfiguration(PasskeyOptions.SectionName);
 
             services
                 .AddOptions<MfaOptions>()
