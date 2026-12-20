@@ -64,7 +64,16 @@ public class ModelProviderCompatibilityTests
             foreach (var property in entityType.GetProperties())
             {
                 var columnType = property.GetColumnType();
-                Assert.False(Contains(columnType, "jsonb"), BuildMessage(providerName, entityType, property, "jsonb in column type"));
+                // Npgsql infers jsonb for Identity's owned passkey data. The shared model must
+                // still avoid explicit provider types, and SQL Server must never inherit jsonb.
+                if (providerName == "PostgreSQL" && entityType.IsMappedToJson())
+                {
+                    Assert.Null(property.FindAnnotation(RelationalAnnotationNames.ColumnType));
+                }
+                else
+                {
+                    Assert.False(Contains(columnType, "jsonb"), BuildMessage(providerName, entityType, property, "jsonb in column type"));
+                }
 
                 var defaultSql = property.GetDefaultValueSql();
                 Assert.False(Contains(defaultSql, "jsonb"), BuildMessage(providerName, entityType, property, "jsonb in default SQL"));

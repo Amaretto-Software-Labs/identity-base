@@ -1,5 +1,6 @@
 using Identity.Base.Data;
 using Identity.Base.Options;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.Configuration;
@@ -22,6 +23,7 @@ internal sealed class OrgSampleAppDbContextFactory : IDesignTimeDbContextFactory
             .Build();
 
         var services = new ServiceCollection();
+        services.Configure<IdentityOptions>(options => options.Stores.SchemaVersion = IdentitySchemaVersions.Version3);
         services.AddEntityFrameworkNpgsql();
         services.AddSingleton<IOptions<IdentityDbNamingOptions>>(Microsoft.Extensions.Options.Options.Create(new IdentityDbNamingOptions
         {
@@ -31,6 +33,7 @@ internal sealed class OrgSampleAppDbContextFactory : IDesignTimeDbContextFactory
 
         var builder = new DbContextOptionsBuilder<AppDbContext>()
             .UseInternalServiceProvider(provider)
+            .UseApplicationServiceProvider(provider)
             .UseOrgSampleProvider(configuration, typeof(Program).Assembly.FullName);
 
         return new AppDbContext(builder.Options);
