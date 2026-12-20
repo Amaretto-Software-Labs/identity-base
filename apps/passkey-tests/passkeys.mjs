@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { chromium } from 'playwright'
+import { URI } from 'otpauth'
 
 const browser = await chromium.launch()
 
@@ -65,6 +66,37 @@ async function authorize(page, org) {
   await page.getByRole('button', { name: 'Sign out' }).first().waitFor()
 }
 
+async function enableMfa(page, response) {
+  await page.goto('/mfa-setup')
+  const enrollment = response('/auth/mfa/enroll', 'POST')
+  await page.getByRole('button', { name: 'Start Setup' }).click()
+  const setup = await enrollment
+  assert.ok(setup.ok())
+  const authenticator = URI.parse((await setup.json()).authenticatorUri)
+  const code = page.locator('#verification-code')
+  await code.waitFor()
+  await code.fill(authenticator.generate())
+  const verification = response('/auth/mfa/verify', 'POST')
+  await page.getByRole('button', { name: 'Verify & Enable MFA' }).click()
+  const result = await verification
+  assert.ok(result.ok())
+  await page.getByRole('button', { name: 'Show Recovery Codes' }).waitFor()
+  return (await result.json()).recoveryCodes[0]
+}
+
+async function completeMfa(page, response, port, recoveryCode) {
+  await page.waitForURL('/mfa')
+  const account = await page.request.get('https://localhost:' + port + '/users/me/passkeys')
+  assert.equal(account.status(), 401)
+  await page.locator('#method').selectOption('recovery')
+  await page.locator('#code').fill(recoveryCode)
+  const verification = response('/auth/mfa/verify', 'POST')
+  await page.getByRole('button', { name: 'Verify', exact: true }).click()
+  assert.ok((await verification).ok())
+  await page.waitForURL('/')
+  console.log('Passkey sign-in required MFA before opening an account session')
+}
+
 async function exercise(page, org, port) {
   const button = name => page.getByRole('button', { name, exact: true })
   const response = (path, method) => page.waitForResponse(r =>
@@ -88,6 +120,7 @@ async function exercise(page, org, port) {
   await button('Add passkey').click()
   const row = page.getByRole('listitem').filter({ hasText: name })
   await row.waitFor()
+  const recoveryCode = org ? undefined : await enableMfa(page, response)
 
   const logout = response('/auth/logout', 'POST')
   await button('Sign out').first().click()
@@ -97,8 +130,12 @@ async function exercise(page, org, port) {
   const assertion = response('/auth/passkeys/authentication', 'POST')
   const token = response('/connect/token', 'POST')
   await signIn.press('Enter')
-  assert.ok((await assertion).ok())
-  if (!org) await page.waitForURL('/')
+  const login = await assertion
+  assert.ok(login.ok())
+  if (!org) {
+    assert.equal((await login.json()).requiresTwoFactor, true)
+    await completeMfa(page, response, port, recoveryCode)
+  }
   await authorize(page, org)
   assert.ok((await token).ok())
   await manage()
