@@ -15,11 +15,7 @@ export default function MfaPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const mfaState = (location.state as MfaState) ?? {}
-  const mfaHookResult = useMfa()
-  console.log('MfaPage: useMfa hook result:', mfaHookResult)
-  console.log('MfaPage: verifyChallenge function:', mfaHookResult.verifyChallenge)
-  console.log('MfaPage: verifyChallenge type:', typeof mfaHookResult.verifyChallenge)
-  const { sendChallenge, verifyChallenge, isLoading, error } = mfaHookResult
+  const { sendChallenge, verifyChallenge, isLoading, error } = useMfa()
 
   const methods = useMemo(() => mfaState.methods ?? ['authenticator', 'recovery'], [mfaState.methods])
   const [method, setMethod] = useState<string>(methods[0] ?? 'authenticator')
@@ -38,28 +34,24 @@ export default function MfaPage() {
     try {
       await sendChallenge({ method: method as 'sms' | 'email' })
       setMessage(`Challenge for ${method.toUpperCase()} sent.`)
-    } catch (err) {
+    } catch {
       // Error is already handled by the useMfa hook
     }
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    console.log('MfaPage.handleSubmit: Form submitted')
     event.preventDefault()
     setMessage(null)
 
     try {
-      console.log('MfaPage.handleSubmit: About to call verifyChallenge with:', { code, method })
       await verifyChallenge({
         code,
         method: method as MfaVerifyRequest['method'],
       })
-      console.log('MfaPage.handleSubmit: verifyChallenge completed successfully')
       setMessage('MFA verification successful. Redirecting…')
 
       setTimeout(() => navigate('/', { replace: true }), 750)
-    } catch (err) {
-      console.log('MfaPage.handleSubmit: verifyChallenge failed with error:', err)
+    } catch {
       // Error is already handled by the useMfa hook
     }
   }
@@ -81,7 +73,12 @@ export default function MfaPage() {
           <select
             id="method"
             value={method}
-            onChange={(event) => setMethod(event.target.value)}
+            onChange={(event) => {
+              setCode('')
+              setMessage(null)
+              setMethod(event.target.value)
+            }}
+            disabled={isLoading}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
           >
             {methods.map((item) => (
@@ -99,7 +96,7 @@ export default function MfaPage() {
           <input
             id="code"
             type="text"
-            inputMode="numeric"
+            inputMode={method === 'recovery' ? 'text' : 'numeric'}
             autoComplete="one-time-code"
             required
             value={code}
@@ -108,18 +105,21 @@ export default function MfaPage() {
           />
         </div>
 
-        <div className="text-right">
-          <button
-            type="button"
-            onClick={handleSendChallenge}
-            className="text-sm font-medium text-slate-700 underline decoration-slate-400 hover:text-slate-900"
-          >
-            Send challenge
-          </button>
-        </div>
+        {CHALLENGEABLE_METHODS.has(method) && (
+          <div className="text-right">
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={handleSendChallenge}
+              className="text-sm font-medium text-slate-700 underline decoration-slate-400 hover:text-slate-900"
+            >
+              Send challenge
+            </button>
+          </div>
+        )}
 
-        {error && <p className="text-sm text-red-600">{renderError(error)}</p>}
-        {message && <p className="text-sm text-green-600">{message}</p>}
+        {error && <p role="alert" className="text-sm text-red-600">{renderError(error)}</p>}
+        {message && <p role="status" className="text-sm text-green-600">{message}</p>}
 
         <button
           type="submit"

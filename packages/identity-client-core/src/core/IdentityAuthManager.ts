@@ -1,3 +1,4 @@
+import { PasskeyClient } from './PasskeyClient'
 import type {
   IdentityConfig,
   UserProfile,
@@ -51,6 +52,7 @@ export class IdentityAuthManager {
   private tokenManager: TokenManager
   private pkceManager: PKCEManager
   private eventListeners: Array<(event: AuthEvent) => void> = []
+  readonly passkeys: PasskeyClient
   public admin!: {
     users: {
       list: (query?: AdminUserListQuery) => Promise<AdminUserListResponse>
@@ -60,6 +62,7 @@ export class IdentityAuthManager {
       lock: (id: string, payload?: AdminUserLockRequest) => Promise<void>
       unlock: (id: string) => Promise<void>
       forcePasswordReset: (id: string) => Promise<void>
+      revokePasskeys: (id: string) => Promise<{ revoked: number }>
       resetMfa: (id: string) => Promise<void>
       resendConfirmation: (id: string) => Promise<void>
       getRoles: (id: string) => Promise<AdminUserRolesResponse>
@@ -97,6 +100,10 @@ export class IdentityAuthManager {
     this.apiClient = new ApiClient(config)
     this.tokenManager = new TokenManager(config)
     this.pkceManager = new PKCEManager()
+    this.passkeys = new PasskeyClient(this.apiClient, config.clientId, async signal => {
+      const user = await this.apiClient.fetch<UserProfile>('/users/me')
+      if (!signal.aborted) this.emit({ type: 'login', user })
+    })
 
     // Explicit admin namespaces (parallel to org client)
     this.admin = {
@@ -137,6 +144,8 @@ export class IdentityAuthManager {
           const encodedId = encodeURIComponent(id)
           return await this.authorizedFetch<void>(`/admin/users/${encodedId}/force-password-reset`, { method: 'POST' })
         },
+        revokePasskeys: async (id: string) =>
+          this.authorizedFetch<{ revoked: number }>(`/admin/users/${encodeURIComponent(id)}/passkeys/revoke`, { method: 'POST' }),
         resetMfa: async (id: string): Promise<void> => {
           const encodedId = encodeURIComponent(id)
           return await this.authorizedFetch<void>(`/admin/users/${encodedId}/mfa/reset`, { method: 'POST' })
@@ -326,7 +335,9 @@ export class IdentityAuthManager {
   }
 
   async logout(): Promise<void> {
+    const pending = this.passkeys.cancel()
     await this.tokenManager.endSession(async (accessTokens, refreshTokens) => {
+      await pending
       try {
         const outcomes = await Promise.allSettled([
           this.apiClient.fetch<void>('/auth/logout', { method: 'POST' }),

@@ -23,6 +23,7 @@ interface UseAdminUserResult {
   lockUser: (payload?: AdminUserLockRequest) => Promise<AdminUserDetail>
   unlockUser: () => Promise<AdminUserDetail>
   forcePasswordReset: () => Promise<void>
+  revokePasskeys: () => Promise<{ revoked: number }>
   resetMfa: () => Promise<AdminUserDetail>
   resendConfirmation: () => Promise<void>
   softDeleteUser: () => Promise<AdminUserDetail>
@@ -149,6 +150,19 @@ export function useAdminUser(userId?: string | null, options: UseAdminUserOption
     }
   }, [authManager, handleError, requireUserId])
 
+  const revokePasskeys = useCallback(async () => {
+    const id = requireUserId()
+    setIsMutating(true)
+    setError(null)
+    try {
+      return await authManager.admin.users.revokePasskeys(id)
+    } catch (err) {
+      throw handleError(err)
+    } finally {
+      setIsMutating(false)
+    }
+  }, [authManager, handleError, requireUserId])
+
   const resetMfa = useCallback(async (): Promise<AdminUserDetail> => {
     const id = requireUserId()
     setIsMutating(true)
@@ -219,6 +233,7 @@ export function useAdminUser(userId?: string | null, options: UseAdminUserOption
     lockUser,
     unlockUser,
     forcePasswordReset,
+    revokePasskeys,
     resetMfa,
     resendConfirmation,
     softDeleteUser,

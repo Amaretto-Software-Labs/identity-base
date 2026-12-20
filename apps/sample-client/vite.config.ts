@@ -9,18 +9,19 @@ function parsePort(value: string | undefined, fallback: number) {
 
 export default defineConfig(({ command }) => ({
   plugins: [react()],
+  resolve: { dedupe: ['react', 'react-dom', '@identity-base/react-client'] },
   server: {
     https: command === 'serve' ? developmentHttps() : undefined,
     host: process.env.HOST ?? 'localhost',
     port: parsePort(process.env.PORT ?? process.env.VITE_PORT, 5174),
     proxy: {
       '/users': {
-        target: 'https://localhost:5000',
+        target: process.env.VITE_API_BASE ?? 'https://localhost:5000',
         changeOrigin: true,
         secure: false,
       },
       '/healthz': {
-        target: 'https://localhost:5000',
+        target: process.env.VITE_API_BASE ?? 'https://localhost:5000',
         changeOrigin: true,
         secure: false,
       }

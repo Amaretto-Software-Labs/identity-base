@@ -121,6 +121,10 @@ export class IdentityAuthService {
     })
   }
 
+  loginWithPasskey() {
+    return this.runWithLoading(() => this.authManager.passkeys.login())
+  }
+
   async logout(): Promise<void> {
     await this.runWithLoading(async () => {
       await this.authManager.logout()

@@ -418,3 +418,9 @@ window.__identityDebugEnabled  // true or false
 ## License
 
 MIT
+
+## Passkeys
+
+Inside `IdentityProvider`, use `usePasskeyLogin()` for `enabled`, `isLoading`, `error` and `login()`. Render a button only when enabled. Call `login()` from its click handler and handle cancellation. If `result.requiresTwoFactor`, offer `result.methods` through the usual MFA flow before starting authorization.
+
+For account settings, `usePasskeys()` returns `enabled`, `maxPasskeysPerUser` and `client`. Call `client.list()`, `client.create(name)`, `client.rename(entry, name)` and `client.remove(entry)`. Reload entries after a mutation so the concurrency stamp is current. The samples share working controls in `apps/shared/passkeys`.

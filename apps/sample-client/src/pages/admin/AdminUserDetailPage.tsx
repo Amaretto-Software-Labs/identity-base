@@ -1,7 +1,10 @@
+import { text as passkeyText } from '../../../../shared/passkeys/messages'
 import type { FormEvent } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
+  usePasskeys,
+  usePermissions,
   useAdminRoles,
   useAdminUser,
   useAdminUserRoles,
@@ -25,6 +28,8 @@ function formatDate(value?: string | null) {
 export default function AdminUserDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { hasAll } = usePermissions()
+  const { enabled: passkeysEnabled } = usePasskeys()
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -37,6 +42,7 @@ export default function AdminUserDetailPage() {
     lockUser,
     unlockUser,
     forcePasswordReset,
+    revokePasskeys,
     resetMfa,
     resendConfirmation,
     softDeleteUser,
@@ -231,6 +237,18 @@ export default function AdminUserDetailPage() {
     }
   }
 
+  const handleRevokePasskeys = async () => {
+    if (!user || !window.confirm(passkeyText.confirmRevoke(user.email || user.id))) return
+    setFormError(null)
+    setStatusMessage(null)
+    try {
+      const result = await revokePasskeys()
+      setStatusMessage(passkeyText.revoked(result.revoked))
+    } catch {
+      setFormError(passkeyText.revokeFailed)
+    }
+  }
+
   const handleResetMfa = async () => {
     if (!user) {
       return
@@ -289,13 +307,13 @@ export default function AdminUserDetailPage() {
       {user && (
         <div className="space-y-6">
           {statusMessage && (
-            <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+            <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
               {statusMessage}
             </div>
           )}
 
           {formError && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               {formError}
             </div>
           )}
@@ -463,6 +481,12 @@ export default function AdminUserDetailPage() {
               >
                 Send password reset
               </button>
+              {passkeysEnabled && hasAll(['users.reset-passkeys']) && (
+                <button type="button" onClick={handleRevokePasskeys} disabled={isMutating}
+                  className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60">
+                  {passkeyText.revoke}
+                </button>
+              )}
               <button
                 onClick={handleResetMfa}
                 className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"

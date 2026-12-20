@@ -1,3 +1,4 @@
+import { PasskeyPanel } from '../../../shared/passkeys/PasskeyPanel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
@@ -154,6 +155,8 @@ export default function ProfilePage() {
           {isUpdating ? 'Saving…' : 'Save profile'}
         </button>
       </form>
+
+      <PasskeyPanel />
 
       <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-slate-800">External providers</h2>

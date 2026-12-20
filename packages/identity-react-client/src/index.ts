@@ -38,3 +38,6 @@ export { enableDebugLogging, debugLog } from './utils/logger'
 
 // Import logger for side effects (sets up __enableIdentityDebug global)
 import './utils/logger'
+
+export { usePasskeys } from './react/hooks/usePasskeys'
+export { usePasskeyLogin } from './react/hooks/usePasskeyLogin'

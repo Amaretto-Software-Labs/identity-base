@@ -2,6 +2,7 @@
 export default {
   content: [
     './index.html',
+    '../shared/passkeys/**/*.{ts,tsx}',
     './src/**/*.{ts,tsx}',
   ],
   theme: {

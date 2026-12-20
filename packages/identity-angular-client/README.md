@@ -43,3 +43,9 @@ export const routes: Routes = [
 ```
 
 The package exports `IDENTITY_AUTH_MANAGER` for direct access to the full client-core surface, including `admin.servicePrincipals`.
+
+## Passkeys
+
+`provideIdentityClient` registers `IdentityPasskeyService`. Inject it, check `(await passkeys.configuration()).enabled` and call `passkeys.login()` from a button click. Keep password sign-in available when discovery fails or the browser prompt closes. The service shares the loading state and sign-in events of `IdentityAuthService`. When the response requires a second factor, finish the MFA flow before requesting authorization.
+
+For settings, call `list()`, `create(name)`, `rename(entry, name)` and `remove(entry)` on the same service. Refresh entries after each change. Use HTTPS with an application cookie on the same site as the identity host.
