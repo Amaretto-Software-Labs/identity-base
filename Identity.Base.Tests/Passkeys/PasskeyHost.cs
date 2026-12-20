@@ -55,10 +55,9 @@ internal static class PasskeyHost
                 });
                 if (provider is not null)
                 {
-                    // Independent relational test hosts must not populate the process-wide EF provider cache.
-                    services.ConfigureDbContext<AppDbContext>(db => db.EnableServiceProviderCaching(false));
-                    services.ConfigureDbContext<IdentityRolesDbContext>(db => db.EnableServiceProviderCaching(false));
-                    services.ConfigureDbContext<ServicePrincipalDbContext>(db => db.EnableServiceProviderCaching(false));
+                    services.ConfigureDbContext<AppDbContext>(PasskeyDatabase.ConfigureIsolatedHost);
+                    services.ConfigureDbContext<IdentityRolesDbContext>(PasskeyDatabase.ConfigureIsolatedHost);
+                    services.ConfigureDbContext<ServicePrincipalDbContext>(PasskeyDatabase.ConfigureIsolatedHost);
                 }
                 if (transaction is not null)
                     services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(transaction));
