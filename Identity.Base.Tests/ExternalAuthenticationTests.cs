@@ -791,10 +791,12 @@ public class ExternalAuthenticationTests : IClassFixture<IdentityApiFactory>
         }
     }
 
-    [Fact]
-    public async Task ExternalUnlink_RejectsLastSignInMethod_ForExternalOnlyAccount()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExternalUnlink_RejectsLastSignInMethod_ForExternalOnlyAccount(bool obsoleteProvider)
     {
-        const string email = "external-only@example.com";
+        var email = $"external-only-{obsoleteProvider}@example.com";
 
         using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -810,6 +812,14 @@ public class ExternalAuthenticationTests : IClassFixture<IdentityApiFactory>
 
         var callbackResponse = await client.GetAsync(callbackLocation);
         callbackResponse.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+
+        if (obsoleteProvider)
+        {
+            using var seed = _factory.Services.CreateScope();
+            var users = seed.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var account = (await users.FindByEmailAsync(email))!;
+            (await users.AddLoginAsync(account, new UserLoginInfo("Retired", "user", "Retired"))).Succeeded.ShouldBeTrue();
+        }
 
         var unlinkResponse = await client.DeleteAsync("/auth/external/google");
         unlinkResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);

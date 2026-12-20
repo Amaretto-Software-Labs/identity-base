@@ -1,3 +1,4 @@
+using Identity.Base.Features.Authentication.Passkeys;
 using Identity.Base.Features.Authentication;
 using Identity.Base.Features.Authentication.Authorize;
 using Identity.Base.Features.Email;
@@ -41,6 +42,7 @@ public static class EndpointRouteBuilderExtensions
             .WithTags("Diagnostics");
 
         endpoints.MapAuthenticationEndpoints();
+        endpoints.MapPasskeys();
         endpoints.MapAuthorizeEndpoint();
         endpoints.MapUserEndpoints();
         endpoints.MapEmailEndpoints();

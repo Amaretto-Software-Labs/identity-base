@@ -86,32 +86,7 @@ public static class LoginEndpoint
 
         if (signInResult.RequiresTwoFactor)
         {
-            var providers = await userManager.GetValidTwoFactorProvidersAsync(user);
-            var methods = providers
-                .Select(MapTwoFactorProvider)
-                .Where(static method => method is not null)
-                .Cast<string>()
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            methods.Add("recovery");
-
-            var options = mfaOptions.Value;
-            methods = methods
-                .Where(method => method switch
-                {
-                    "sms" => options.Sms.Enabled,
-                    "email" => options.Email.Enabled,
-                    _ => true
-                })
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            return Results.Ok(new
-            {
-                requiresTwoFactor = true,
-                methods
-            });
+            return await ChallengeAsync(user, userManager, mfaOptions.Value);
         }
 
         if (!signInResult.Succeeded)
@@ -123,6 +98,36 @@ public static class LoginEndpoint
         {
             message = "Login successful. Continue with authorization code flow.",
             clientId = request.ClientId
+        });
+    }
+
+    internal static async Task<IResult> ChallengeAsync(
+        ApplicationUser user, UserManager<ApplicationUser> userManager, MfaOptions options)
+    {
+        var providers = await userManager.GetValidTwoFactorProvidersAsync(user);
+        var methods = providers
+            .Select(MapTwoFactorProvider)
+            .Where(static method => method is not null)
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        methods.Add("recovery");
+
+        methods = methods
+            .Where(method => method switch
+            {
+                "sms" => options.Sms.Enabled,
+                "email" => options.Email.Enabled,
+                _ => true
+            })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return Results.Ok(new
+        {
+            requiresTwoFactor = true,
+            methods
         });
     }
 

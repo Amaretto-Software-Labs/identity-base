@@ -8,6 +8,8 @@ internal interface IExternalAuthenticationProviderRegistry
 {
     void Register(string provider, string scheme);
 
+    bool HasScheme(string scheme);
+
     bool TryResolve(string provider, out ExternalAuthenticationProviderRegistration registration);
 }
 
@@ -32,6 +34,9 @@ internal sealed class ExternalAuthenticationProviderRegistry : IExternalAuthenti
         var normalizedScheme = scheme.Trim();
         _registrations[normalizedProvider] = new ExternalAuthenticationProviderRegistration(normalizedProvider, normalizedScheme);
     }
+
+    public bool HasScheme(string scheme) => _registrations.Values.Any(provider =>
+        string.Equals(provider.Scheme, scheme, StringComparison.OrdinalIgnoreCase));
 
     public bool TryResolve(string provider, out ExternalAuthenticationProviderRegistration registration)
     {

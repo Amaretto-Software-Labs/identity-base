@@ -1,3 +1,4 @@
+using Identity.Base.Features.Authentication.Passkeys;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
@@ -106,6 +107,13 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             .Produces(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .RequireAuthorization(policy => policy.RequireAdminPermission("users.reset-password"));
+
+        if (endpoints.ServiceProvider.GetRequiredService<IOptions<PasskeyOptions>>().Value.Enabled)
+        {
+            group.MapPost("/{id:guid}/passkeys/revoke", RevokePasskeysAsync)
+                .WithName("AdminRevokePasskeys")
+                .RequireAuthorization(policy => policy.RequireAdminPermission("users.reset-passkeys"));
+        }
 
         group.MapPost("/{id:guid}/mfa/reset", ResetMfaAsync)
             .WithName("AdminResetMfa")
@@ -892,6 +900,17 @@ namespace Identity.Base.Admin.Features.AdminUsers;
             cancellationToken).ConfigureAwait(false);
 
         return Results.Accepted($"/admin/users/{user.Id:D}/force-password-reset");
+    }
+
+    private static async Task<IResult> RevokePasskeysAsync(
+        Guid id, PasskeyManagement management, IAuditLogger audit, CancellationToken cancellationToken)
+    {
+        var result = await management.RevokeAllAsync(id, cancellationToken);
+        if (result.Status == ChangeStatus.Missing) return Results.NotFound();
+        if (result.Status != ChangeStatus.Saved) return PasskeyErrors.Conflict();
+
+        await audit.LogAsync(AuditEventTypes.AdminPasskeysRevoked, id, new { result.Count }, cancellationToken);
+        return Results.Ok(new { revoked = result.Count });
     }
 
     private static async Task<IResult> ResetMfaAsync(
