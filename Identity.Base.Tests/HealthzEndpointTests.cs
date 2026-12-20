@@ -43,6 +43,17 @@ public class HealthzEndpointTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
+    public void TestHost_UsesProcessLocalKeys()
+    {
+        var options = _factory.Services
+            .GetRequiredService<Microsoft.Extensions.Options.IOptions<OpenIddictServerOptions>>().Value;
+        options.SigningCredentials.ShouldNotBeEmpty();
+        options.EncryptionCredentials.ShouldNotBeEmpty();
+        options.SigningCredentials.ShouldAllBe(key => !(key.Key is Microsoft.IdentityModel.Tokens.X509SecurityKey));
+        options.EncryptionCredentials.ShouldAllBe(key => !(key.Key is Microsoft.IdentityModel.Tokens.X509SecurityKey));
+    }
+
+    [Fact]
     public async Task GetHealthz_ReturnsHealthyStatus()
     {
         using var client = _factory.CreateClient();
@@ -73,6 +84,8 @@ public class IdentityApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // Test hosts should never request access to a developer's signing certificate.
+        builder.UseSetting("OpenIddict:ServerKeys:UseEphemeralDevelopmentKeys", "true");
         builder.UseEnvironment("Development");
         builder.UseSetting(WebHostDefaults.EnvironmentKey, Environments.Development);
         builder.ConfigureAppConfiguration((context, configurationBuilder) =>

@@ -13,6 +13,9 @@ public sealed class OpenIddictServerKeyOptions
     [RegularExpression("Development|File|AzureKeyVault", ErrorMessage = "OpenIddict server key provider must be 'Development', 'File', or 'AzureKeyVault'.")]
     public string Provider { get; set; } = ProviderDevelopment;
 
+    /// <summary>Use process-local keys with the Development provider for isolated test hosts.</summary>
+    public bool UseEphemeralDevelopmentKeys { get; set; }
+
     public FileCertificateOptions File { get; init; } = new();
 
     public AzureKeyVaultCertificateOptions AzureKeyVault { get; init; } = new();

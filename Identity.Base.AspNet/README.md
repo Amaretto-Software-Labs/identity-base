@@ -348,7 +348,7 @@ app.UseIdentityBaseAuthentication();
 
 ## Requirements
 
-- .NET 9.0 or later
+- .NET 10.0 or later
 - ASP.NET Core
 - Identity.Base server
 

@@ -67,6 +67,13 @@ public static class OpenIddictServerBuilderExtensions
                 "Configure a persisted key provider such as 'FileSystem' or 'AzureKeyVault' instead.");
         }
 
+        if (options.UseEphemeralDevelopmentKeys)
+        {
+            builder.AddEphemeralSigningKey();
+            builder.AddEphemeralEncryptionKey();
+            return;
+        }
+
         builder.AddDevelopmentSigningCertificate();
         builder.AddDevelopmentEncryptionCertificate();
     }

@@ -2,7 +2,6 @@ using Identity.Base.Roles;
 using Identity.Base.Roles.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 using Shouldly;
 
 namespace Identity.Base.Tests.Roles;
@@ -16,12 +15,11 @@ public sealed class InMemoryRoleDeletionConcurrencyTests
     [InlineData(false, false)]
     public async Task RoleDeletionAndGrantCannotBothCommit(bool deleteFirst, bool servicePrincipal)
     {
-        var root = new InMemoryDatabaseRoot();
+        // A shared EF 10 InMemory store must also share the model used for composite keys.
         var name = Guid.NewGuid().ToString();
         IdentityRolesDbContext Open(params IInterceptor[] interceptors) =>
-            new(new DbContextOptionsBuilder<IdentityRolesDbContext>().EnableServiceProviderCaching(false)
-                .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-                .UseInMemoryDatabase(name, root)
+            new(new DbContextOptionsBuilder<IdentityRolesDbContext>()
+                .UseInMemoryDatabase(name)
                 .AddInterceptors(interceptors).Options);
 
         await using var verify = Open();

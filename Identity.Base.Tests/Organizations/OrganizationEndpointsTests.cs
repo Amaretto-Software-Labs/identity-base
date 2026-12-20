@@ -1031,8 +1031,9 @@ public class OrganizationEndpointsTests : IClassFixture<OrganizationApiFactory>
             return roleName;
         }
 
+        var permissionNames = permissions.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var permissionEntities = await roleContext.Permissions
-            .Where(permission => permissions.Contains(permission.Name, StringComparer.OrdinalIgnoreCase))
+            .Where(permission => permissionNames.Contains(permission.Name))
             .ToListAsync();
 
         if (permissionEntities.Count != permissions.Length)

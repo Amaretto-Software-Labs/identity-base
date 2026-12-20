@@ -1,6 +1,6 @@
 # Identity.Base
 
-Identity.Base is a reusable Identity + OpenIddict service library for .NET 9.0. It bundles ASP.NET Core Identity, OpenIddict server configuration, MFA, provider-agnostic external auth orchestration, and optional email integrations into ergonomic extension methods that can be hosted by any ASP.NET Core application.
+Identity.Base is a reusable Identity + OpenIddict service library for .NET 10.0. It bundles ASP.NET Core Identity, OpenIddict server configuration, MFA, provider-agnostic external auth orchestration, and optional email integrations into ergonomic extension methods that can be hosted by any ASP.NET Core application.
 
 ## Getting Started
 
