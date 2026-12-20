@@ -8,8 +8,8 @@ This Aspire app host runs the entire sample landscape:
 - `sample-api` & `sample-client` – the lightweight API/SPA pair that ships with the repository.
 
 ## Prerequisites
-- Install the .NET 9 SDK and run `dotnet dev-certs https --trust`. Both Vite clients use the ASP.NET Core development certificate. To supply a local PEM certificate instead, set `SAMPLE_HTTPS_CERT` and `SAMPLE_HTTPS_KEY` before startup.
-- Node.js ≥ 18 available on your PATH.
+- Install the .NET 10 SDK and run `dotnet dev-certs https --trust`. Both Vite clients use the ASP.NET Core development certificate. To supply a local PEM certificate instead, set `SAMPLE_HTTPS_CERT` and `SAMPLE_HTTPS_KEY` before startup.
+- Node.js 22.12 or later available on your PATH.
 - Run `npm install` once inside `apps/org-sample-client` and `apps/sample-client` before starting the host so the dev servers have their dependencies.
 - A PostgreSQL instance that matches the connection string expected by the samples (defaults to `Host=localhost;Port=5432;Database=identity_org_sample;Username=postgres;Password=P@ssword123`). Edit `ConnectionStrings:Primary` in `Samples.AppHost` settings or set the environment variable before launching if you use a different server/container.
 
