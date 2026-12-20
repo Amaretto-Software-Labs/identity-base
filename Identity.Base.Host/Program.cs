@@ -10,7 +10,6 @@ using Identity.Base.Roles.Endpoints;
 using Identity.Base.ServicePrincipals.Data;
 using Identity.Base.ServicePrincipals.Extensions;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -30,59 +29,10 @@ builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 // This ensures IOptions<IdentityDbNamingOptions> is available with the correct prefix.
 builder.Services.ConfigureHostTablePrefix();
 
-var migrationsAssemblyApp = HostDatabaseProviderResolver.ResolveMigrationsAssembly(
-    builder.Configuration,
-    nameof(AppDbContext));
-var migrationsAssemblyRoles = HostDatabaseProviderResolver.ResolveMigrationsAssembly(
-    builder.Configuration,
-    nameof(IdentityRolesDbContext));
-var migrationsAssemblyServicePrincipals = HostDatabaseProviderResolver.ResolveMigrationsAssembly(
-    builder.Configuration,
-    nameof(ServicePrincipalDbContext));
-
-Action<IServiceProvider, DbContextOptionsBuilder> configureAppDbContext = (provider, options) =>
-{
-    var configuration = provider.GetRequiredService<IConfiguration>();
-    if (options is DbContextOptionsBuilder<AppDbContext> typed)
-    {
-        typed.UseHostProvider(configuration, migrationsAssemblyApp, provider);
-    }
-    else
-    {
-        throw new InvalidOperationException("Unable to configure AppDbContext options.");
-    }
-};
-
-Action<IServiceProvider, DbContextOptionsBuilder> configureRolesDbContext = (provider, options) =>
-{
-    var configuration = provider.GetRequiredService<IConfiguration>();
-    if (options is DbContextOptionsBuilder<IdentityRolesDbContext> typed)
-    {
-        typed.UseHostProvider(configuration, migrationsAssemblyRoles, provider);
-    }
-    else
-    {
-        throw new InvalidOperationException("Unable to configure IdentityRolesDbContext options.");
-    }
-};
-
-Action<IServiceProvider, DbContextOptionsBuilder> configureServicePrincipalDbContext = (provider, options) =>
-{
-    var configuration = provider.GetRequiredService<IConfiguration>();
-    if (options is DbContextOptionsBuilder<ServicePrincipalDbContext> typed)
-    {
-        typed.UseHostProvider(configuration, migrationsAssemblyServicePrincipals, provider);
-    }
-    else
-    {
-        throw new InvalidOperationException("Unable to configure ServicePrincipalDbContext options.");
-    }
-};
-
 var identityBuilder = builder.Services.AddIdentityBase(
     builder.Configuration,
     builder.Environment,
-    configureDbContext: configureAppDbContext);
+    configureDbContext: DbContextOptionsBuilderHostExtensions.ConfigureHostProvider<AppDbContext>);
 
 // Table prefix is configured globally via ConfigureHostTablePrefix() above
 
@@ -118,8 +68,10 @@ if (googleEnabled)
 identityBuilder
     .UseMailJetEmailSender();
 
-builder.Services.AddIdentityAdmin(builder.Configuration, configureRolesDbContext);
-builder.Services.AddIdentityBaseServicePrincipals(builder.Configuration, configureServicePrincipalDbContext);
+builder.Services.AddIdentityAdmin(builder.Configuration,
+    DbContextOptionsBuilderHostExtensions.ConfigureHostProvider<IdentityRolesDbContext>);
+builder.Services.AddIdentityBaseServicePrincipals(builder.Configuration,
+    DbContextOptionsBuilderHostExtensions.ConfigureHostProvider<ServicePrincipalDbContext>);
 
 var app = builder.Build();
 

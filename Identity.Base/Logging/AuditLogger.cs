@@ -13,6 +13,12 @@ public interface IAuditLogger
 
 public static class AuditEventTypes
 {
+    public const string PasskeyAdded = "passkey.added";
+    public const string PasskeyRenamed = "passkey.renamed";
+    public const string PasskeyRemoved = "passkey.removed";
+    public const string PasskeyVerified = "passkey.verified";
+    public const string PasskeyFailed = "passkey.failed";
+    public const string AdminPasskeysRevoked = "admin.user.passkeys-revoked";
     public const string MfaEnabled = "mfa.enabled";
     public const string MfaDisabled = "mfa.disabled";
     public const string MfaChallengeSent = "mfa.challenge.sent";

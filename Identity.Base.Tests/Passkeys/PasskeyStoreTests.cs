@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Identity.Base.Data;
 using Identity.Base.Identity;
 using Identity.Base.Options;
@@ -104,6 +105,14 @@ internal static class PasskeyDatabase
         return $"{server};Database=IdentityTest_{Guid.NewGuid():N}";
     }
 
+    internal static void ConfigureIsolatedHost(DbContextOptionsBuilder builder)
+    {
+        // The entire suite creates many differently configured hosts. EF checks its global
+        // cache size even for uncached providers. Keep logging that diagnostic in these fixtures.
+        builder.EnableServiceProviderCaching(false)
+            .ConfigureWarnings(warnings => warnings.Log(CoreEventId.ManyServiceProvidersCreatedWarning));
+    }
+
     internal static ServiceProvider Services(string provider)
     {
         var services = new ServiceCollection().AddLogging();
@@ -114,7 +123,7 @@ internal static class PasskeyDatabase
         var assembly = $"Identity.Base.Host.{provider}Migrations";
         services.AddDbContext<AppDbContext>(builder =>
         {
-            builder.EnableServiceProviderCaching(false);
+            ConfigureIsolatedHost(builder);
             if (provider == "PostgreSql")
                 builder.UseNpgsql(connection, sql => sql.MigrationsAssembly(assembly).EnableRetryOnFailure());
             else

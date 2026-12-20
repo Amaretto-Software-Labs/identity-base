@@ -216,7 +216,7 @@ internal sealed class ExternalAuthenticationService
         }
 
         var hasPassword = await _userManager.HasPasswordAsync(user);
-        if (!hasPassword && logins.Count <= 1)
+        if (!hasPassword && !await HasOtherProviderAsync(logins, login))
         {
             return Results.Problem(
                 "Cannot unlink the last sign-in method. Set a password or link another external provider first.",
@@ -232,6 +232,18 @@ internal sealed class ExternalAuthenticationService
         await _signInManager.RefreshSignInAsync(user);
         await _auditLogger.LogAsync(AuditEventTypes.ExternalUnlinked, user.Id, new { Provider = login.LoginProvider }, cancellationToken);
         return Results.Ok(new { message = $"Provider '{provider}' unlinked." });
+    }
+
+    private async Task<bool> HasOtherProviderAsync(IEnumerable<UserLoginInfo> logins, UserLoginInfo removed)
+    {
+        foreach (var login in logins)
+        {
+            if (login != removed && _providerRegistry.HasScheme(login.LoginProvider) &&
+                await _authenticationSchemeProvider.GetSchemeAsync(login.LoginProvider) is not null)
+                return true;
+        }
+
+        return false;
     }
 
     private async Task<ApplicationUser?> ResolveCurrentUserAsync(ClaimsPrincipal principal)

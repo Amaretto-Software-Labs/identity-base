@@ -13,6 +13,18 @@ internal static class DbContextOptionsBuilderHostExtensions
     /// </summary>
     internal const string HostTablePrefix = "Host";
 
+    public static void ConfigureHostProvider<TContext>(IServiceProvider provider, DbContextOptionsBuilder options)
+        where TContext : DbContext
+    {
+        if (options is not DbContextOptionsBuilder<TContext> typed)
+            throw new InvalidOperationException($"Unable to configure {typeof(TContext).Name} options.");
+
+        // Resolve both settings from the final configuration, including host and test overrides.
+        var configuration = provider.GetRequiredService<IConfiguration>();
+        var assembly = HostDatabaseProviderResolver.ResolveMigrationsAssembly(configuration, typeof(TContext).Name);
+        typed.UseHostProvider(configuration, assembly, provider);
+    }
+
     public static DbContextOptionsBuilder<TContext> UseHostProvider<TContext>(
         this DbContextOptionsBuilder<TContext> builder,
         IConfiguration configuration,

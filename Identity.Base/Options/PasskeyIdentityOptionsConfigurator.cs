@@ -21,6 +21,8 @@ internal sealed class PasskeyIdentityOptionsConfigurator(IOptions<PasskeyOptions
         identity.ResidentKeyRequirement = "required";
         identity.AttestationConveyancePreference = "none";
         identity.ValidateOrigin = context => ValueTask.FromResult(
+            context.CrossOrigin != true &&
+            string.Equals(context.Origin, context.HttpContext.Request.Headers.Origin, StringComparison.OrdinalIgnoreCase) &&
             settings.AllowedOrigins.Contains(context.Origin, StringComparer.OrdinalIgnoreCase));
     }
 }

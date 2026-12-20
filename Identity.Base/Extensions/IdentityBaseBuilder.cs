@@ -1,3 +1,4 @@
+using Identity.Base.Features.Authentication.Passkeys;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -364,6 +365,7 @@ public sealed class IdentityBaseBuilder
 
             options.Events = new CookieAuthenticationEvents
             {
+                OnSigningIn = PasskeySession.RecordSignInAsync,
                 OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync,
                 OnRedirectToLogin = context =>
                 {
@@ -404,6 +406,8 @@ public sealed class IdentityBaseBuilder
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.SameSite = SameSiteMode.Lax;
             options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
+            options.Events.OnSigningIn = PasskeySession.RecordPendingStampAsync;
+            options.Events.OnValidatePrincipal = PasskeySession.ValidatePendingStampAsync;
         });
 
         AuthenticationBuilder.AddCookie(IdentityConstants.TwoFactorRememberMeScheme, options =>
@@ -445,6 +449,14 @@ public sealed class IdentityBaseBuilder
         Services.AddHttpContextAccessor();
         Services.AddScoped<AdminMutationAudit>();
         Services.AddScoped<IAuditLogger, AuditLogger>();
+        Services.TryAddSingleton(TimeProvider.System);
+        Services.TryAddSingleton<IPasskeyChallengeStore, LocalPasskeyChallengeStore>();
+        Services.AddScoped<PasskeyChallenges>();
+        Services.AddScoped<PasskeyClientValidator>();
+        Services.AddScoped<PasskeySignInManager>();
+        Services.AddScoped<PasskeyRepository>();
+        Services.AddScoped<IPasskeyUnitOfWork, PasskeyUnitOfWork>();
+        Services.AddScoped<PasskeyManagement>();
         Services.AddOptions<LifecycleHookOptions>();
         Services.AddScoped<IUserLifecycleHookDispatcher, UserLifecycleHookDispatcher>();
         Services.TryAddEnumerable(ServiceDescriptor.Scoped<IUserLifecycleListener, LegacyUserLifecycleListener>());
