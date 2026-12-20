@@ -1,3 +1,5 @@
+using Identity.Base.Roles;
+using Identity.Base.ServicePrincipals.Data;
 using Identity.Base.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -51,6 +53,13 @@ internal static class PasskeyHost
                     options.AllowedOrigins = [Origin];
                     options.MaxPasskeysPerUser = 1;
                 });
+                if (provider is not null)
+                {
+                    // Independent relational test hosts must not populate the process-wide EF provider cache.
+                    services.ConfigureDbContext<AppDbContext>(db => db.EnableServiceProviderCaching(false));
+                    services.ConfigureDbContext<IdentityRolesDbContext>(db => db.EnableServiceProviderCaching(false));
+                    services.ConfigureDbContext<ServicePrincipalDbContext>(db => db.EnableServiceProviderCaching(false));
+                }
                 if (transaction is not null)
                     services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(transaction));
                 if (clock is not null) services.AddSingleton(clock);
