@@ -2,6 +2,7 @@ using Identity.Base.Roles;
 using Identity.Base.Roles.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 
 namespace Identity.Base.Tests.Roles;
@@ -16,9 +17,11 @@ public sealed class InMemoryRoleDeletionConcurrencyTests
     public async Task RoleDeletionAndGrantCannotBothCommit(bool deleteFirst, bool servicePrincipal)
     {
         // A shared EF 10 InMemory store must also share the model used for composite keys.
+        await using var provider = new ServiceCollection().AddEntityFrameworkInMemoryDatabase().BuildServiceProvider();
         var name = Guid.NewGuid().ToString();
         IdentityRolesDbContext Open(params IInterceptor[] interceptors) =>
             new(new DbContextOptionsBuilder<IdentityRolesDbContext>()
+                .UseInternalServiceProvider(provider)
                 .UseInMemoryDatabase(name)
                 .AddInterceptors(interceptors).Options);
 
