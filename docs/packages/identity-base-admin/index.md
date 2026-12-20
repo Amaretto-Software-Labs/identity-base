@@ -59,6 +59,7 @@ Grant the admin scope to trusted clients (e.g., management SPA) via `OpenIddict:
 | `POST /admin/users` | Create a user. Request supports assigning roles, metadata, and optionally sending confirmation/reset emails. | `users.create` |
 | `PUT /admin/users/{id}` | Update profile metadata, email confirmation flag, lockout settings. | `users.update` |
 | `POST /admin/users/{id}/lock` / `unlock` | Force lockout or clear lockout. | `users.lock` |
+| `POST /admin/users/{id}/passkeys/revoke` | Revokes all passkeys when enabled, rotates the stamp if any keys existed, and records the count. | `users.reset-passkeys` |
 | `POST /admin/users/{id}/force-password-reset` | Generates a reset token and sends the email via `IAccountEmailService`. | `users.reset-password` |
 | `POST /admin/users/{id}/mfa/reset` | Disables MFA and resets the authenticator key. | `users.reset-mfa` |
 | `POST /admin/users/{id}/resend-confirmation` | Sends another confirmation email if the user is unconfirmed. | `users.update` |

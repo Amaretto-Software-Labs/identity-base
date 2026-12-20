@@ -120,3 +120,24 @@ curl -sS https://identity.example.com/connect/token \
 ```
 
 Managed machine tokens contain a `Guid` `sub`, `client_id`, `identity.principal_type=ServicePrincipal`, and role-derived `identity.permissions`. They do not receive refresh tokens.
+
+## Passkeys
+
+The [upgrade guide](../guides/upgrade-0.11.md) covers schema, origins and rollback. `GET /auth/passkeys/configuration` returns `enabled` and `maxPasskeysPerUser` even with the feature off. A 404 on discovery means an older host. Show the regular sign-in options in either case.
+
+On enabled hosts use HTTPS, include cookies and send `X-Identity-Passkey: 1` on browser writes. The browser's exact origin must be permitted. The options call sets an HTTP-only challenge handle scoped to the current host. Complete the prompt in the same browser before starting another. Use the JSON form of the public-key credential in completion requests.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `POST /auth/passkeys/authentication/options` | `{ clientId }` | WebAuthn request options for a public authorization-code client |
+| `POST /auth/passkeys/authentication` | `{ clientId, credential }` | `{ clientId, authenticationMethod: "passkey" }` or `{ requiresTwoFactor: true, methods }` |
+| `GET /users/me/passkeys` | Application cookie | Array of `{ id, name, createdAt, concurrencyStamp }` |
+| `POST /users/me/passkeys/creation/options` | No body | WebAuthn creation options for the signed-in user |
+| `POST /users/me/passkeys` | `{ name, credential }` | Saved passkey summary |
+| `PUT /users/me/passkeys/{id}` | `{ name, concurrencyStamp }` | 204 on rename |
+| `DELETE /users/me/passkeys/{id}` | `If-Match: "<concurrencyStamp>"` | 204 on removal |
+| `POST /admin/users/{id}/passkeys/revoke` | Admin authorization with `users.reset-passkeys` | `{ revoked }` with the number of credentials revoked |
+
+Passkey authentication establishes the same application session used for authorization. Finish any pending MFA via `/auth/mfa/verify` before following `/connect/authorize`. A successful assertion alone issues no bearer tokens.
+
+Management requires the Identity application cookie. Writes require verification in the past ten minutes. Enrollment requires a password or linked-provider session and a working fallback. Use a nonempty name up to 100 characters. Handle 400 for invalid or expired ceremonies, 401 for a missing session, 403 for denied writes, and 409 for conflicting changes or the enrollment limit. Refresh the list after edits. The administrator route uses the regular admin access-token and audit policy.

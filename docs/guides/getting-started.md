@@ -1,5 +1,7 @@
 # Getting Started with Identity Base Packages
 
+Use the .NET 10 SDK for Identity.Base 0.11. If your host already uses 0.10, follow the [upgrade and passkey guide](upgrade-0.11.md) before enabling credentials.
+
 This walkthrough shows how to stand up Identity Base as a service using only the published NuGet packages. By the end of each stage you will have a working host that you can run and test. Subsequent sections add optional RBAC, organizations, the admin API, and managed service principals.
 
 > Repository: [Identity Base](https://github.com/Amaretto-Software-Labs/identity-base) • Issue tracker: [GitHub Issues](https://github.com/Amaretto-Software-Labs/identity-base/issues)

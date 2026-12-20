@@ -21,7 +21,7 @@ Provision and run Identity Base with Roles and Organizations enabled, verify `/h
 
 # Preconditions
 - Working directory at repo root.
-- .NET 9 installed on PATH.
+- .NET 10 installed on PATH.
 - Docker available (for local Postgres and Mailhog) or a reachable PostgreSQL 16 instance.
 - `.env` present (you can copy `.env.example` and adjust as needed).
 

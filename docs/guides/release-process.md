@@ -1,47 +1,32 @@
-# Release Process
+# Release process
 
-This repository uses [Nerdbank.GitVersioning (NBGV)](https://github.com/dotnet/Nerdbank.GitVersioning) to generate deterministic SemVer across all NuGet and npm artifacts. The GitHub Actions workflow (`.github/workflows/ci.yml`) drives both validation and publishing.
+Identity.Base ships eight NuGet libraries and five npm packages together. Pull requests verify installation of both package sets. A push to main uploads the archives. **Manual dispatch creates a GitHub release even if both publishing switches are off.**
 
-## Versioning
+## Version selection
 
-- `version.json` defines the base version and treats the `main` branch (and tags matching `v*.*.*`) as public releases.
-- CI packs without overriding `PackageVersion`; MSBuild picks up the version emitted by NBGV.
-- The workflow installs the `nbgv` CLI to expose the calculated version (via `nbgv get-version -v SemVer2`) for artifact naming and npm publishes.
+- Pull requests rehearse the version in `packages/identity-client-core/package.json`. Keep all five source package versions, lockfiles and the React organizations peer version aligned. Preserve local `file:` links for workspace builds.
+- Main builds use the SemVer reported by Nerdbank.GitVersioning from `version.json`. A manual release accepts an explicit `package-version`. Use `0.11.0` for the first approved 0.11 release.
+- `eng/pack-release.sh` supplies `IdentityBaseReleasePackageVersion` to MSBuild. The target in `Directory.Build.targets` aligns project references after version calculation. The npm packer replaces internal dependencies and peers in temporary copies, keeping workspace links intact.
 
-## Validation (push / pull request)
+## Rehearse locally
 
-1. `build` job restores, builds, and tests the solution on every PR and `main` push.
-2. When running on `main`, the job also:
-   - Computes the current SemVer using `nbgv`.
-   - Packs the NuGet projects (`Identity.Base`, `Identity.Base.Roles`, `Identity.Base.Admin`, `Identity.Base.AspNet`, `Identity.Base.Organizations`, `Identity.Base.ServicePrincipals`, `Identity.Base.Email.MailJet`, `Identity.Base.Email.SendGrid`) with `ContinuousIntegrationBuild=true`.
-   - Builds the npm packages in:
-     - `packages/identity-client-core/dist`
-     - `packages/identity-angular-client/dist`
-     - `packages/identity-angular-organizations/dist`
-     - `packages/identity-react-client/dist`
-     - `packages/identity-react-organizations/dist`.
-   - Uploads each artefact set with versioned names for inspection.
+Use a clean checkout, a .NET 10 SDK, Node.js with npm, Python 3 and Bash. The following commands build packages and test the resulting archives with no registry writes, tags or releases. Dependency installation needs registry read access.
 
-No packages are published automatically during validation runs.
+```bash
+dotnet build Identity.sln -c Release
+for package in client-core react-client react-organizations angular-client angular-organizations; do
+  (cd "packages/identity-$package" && npm ci && npm run build)
+done
+bash eng/pack-release.sh 0.11.0
+```
 
-## Releasing
+The verifier checks NuGet IDs, target frameworks, dependency versions and the restored package hashes. It builds a temporary .NET consumer. It also checks npm entry points and internal version ranges, installs all five tarballs together, compiles a TypeScript consumer and loads the exports in Node. The archives remain under `artifacts/`.
 
-1. Ensure `main` contains the commits you want to release (and optionally push a `vX.Y.Z` tag).
-2. From GitHub, trigger **Actions → CI → Run workflow** on the desired ref.
-3. Optional inputs:
-   - `package-version` – override the computed SemVer (normally omit if you tagged the commit).
-   - `publish-to-nuget` – set to `true` to push the packed NuGet libraries using the short-lived key issued by NuGet.org.
-   - `publish-to-npm` – set to `true` to publish the npm packages through npm trusted publishing/OIDC with provenance. Configure the matching GitHub repository/workflow at npm; no npm token is consumed by the current job.
-4. The workflow reuses the validation steps, aligns npm package versions via Node scripts, and pushes the NuGet packages plus all npm packages to the selected registries.
+Pull requests additionally run the .NET tests with isolated PostgreSQL and SQL Server services, all five client coverage suites, both sample builds and the Chromium passkey test. The browser fixture uses synthetic accounts and temporary certificates. Check a physical authenticator before approving a release.
 
-> Tip: use `nbgv tag` locally to stamp a `vX.Y.Z` tag before triggering the release so that subsequent builds continue with the next prerelease number.
+## Publish after approval
 
-## Checklist before shipping
-
-- [ ] CI build on `main` is green.
-- [ ] Configure the NuGet.org trusted-publishing policy for repository `Amaretto-Software-Labs/identity-base` and workflow `ci.yml`. Leave the environment empty to match the release job. Store the NuGet profile name that created the policy in the GitHub Actions secret `NUGET_USER`.
-- [ ] npm trusted-publishing configuration matches this repository/workflow, and the release job retains `id-token: write`, when publishing npm packages.
-- [ ] Host migration notes cover model changes in `AppDbContext`, `IdentityRolesDbContext`, `OrganizationDbContext`, and `ServicePrincipalDbContext`.
-- [ ] (Optional) Run `nbgv prepare-release` / `nbgv tag` to produce the final SemVer and commit tag.
-- [ ] Trigger the `CI` workflow via `workflow_dispatch` with the required publish flags.
-- [ ] Verify the packages on NuGet/npm and update the changelog.
+1. Confirm the green commit is on main, review the [checklist](../release/release-checklist.md) and finalize the changelog.
+2. Open **Actions → Build and Publish → Run workflow** on main. Set `package-version`, `publish-to-nuget` and `publish-to-npm` intentionally. Each registry requires its trusted publishing policy for this repository and workflow.
+3. The job builds, tests, packs and verifies the archives before creating the tag and release. It uploads `nuget-packages-<version>` and `npm-packages-<version>`. Selected registries receive the verified archives. NuGet uses a short-lived credential. npm uses [trusted publishing](https://docs.npmjs.com/trusted-publishers/) and [tarball publication](https://docs.npmjs.com/cli/v11/commands/npm-publish/) with provenance.
+4. Verify the tag, release assets, package versions and a clean install from each selected registry. Record any partial publication before deciding how to resume.

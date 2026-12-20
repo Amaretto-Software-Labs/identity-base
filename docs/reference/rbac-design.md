@@ -44,6 +44,7 @@ This document captures the RBAC model that underpins the upcoming `Identity.Base
 | `users.update` | Edit user profile/flags |
 | `users.lock` | Lock/unlock accounts |
 | `users.reset-password` | Force password reset email |
+| `users.reset-passkeys` | Revoke all passkeys on an account |
 | `users.reset-mfa` | Reset MFA enrollment |
 | `users.delete` | Soft delete & restore users |
 | `users.manage-roles` | Assign/remove roles for users |
@@ -85,6 +86,7 @@ Add new permissions as features evolve. Permissions should be expressed as lower
         "users.lock",
         "users.reset-password",
         "users.reset-mfa",
+        "users.reset-passkeys",
         "users.delete",
         "users.manage-roles",
         "roles.read",
