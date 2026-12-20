@@ -266,3 +266,31 @@ test('IdentityAuthService can run auth code flow in a browser environment', asyn
     }
   }
 })
+
+test('passkey service shares auth state and leaves MFA pending', async () => {
+  const { IdentityPasskeyService } = await import('../dist/fesm2022/identity-base-angular-client.mjs')
+  assert.ok(provideIdentityClient({}).includes(IdentityPasskeyService))
+  const key = { id: 'one', name: 'Device', concurrencyStamp: 'v1' }
+  const action = { requiresTwoFactor: true, methods: ['authenticator'] }
+  const manager = {
+    addEventListener() {}, isAuthenticated: () => false,
+    passkeys: {
+      configuration: async () => ({ enabled: true }), login: async () => action,
+      create: async () => key, list: async () => [key], rename: async (_, name) => name,
+      remove: async k => k.id, cancel: async () => {},
+    },
+  }
+  const auth = new IdentityAuthService(manager)
+  const client = new IdentityPasskeyService(manager, auth)
+  assert.equal((await client.configuration()).enabled, true)
+  const pending = client.login()
+  assert.equal(auth.snapshot.isLoading, true)
+  assert.deepEqual(await pending, action)
+  assert.equal(auth.snapshot.isAuthenticated, false)
+  assert.equal(auth.snapshot.isLoading, false)
+  assert.equal(await client.create('Device'), key)
+  assert.deepEqual(await client.list(), [key])
+  assert.equal(await client.rename(key, 'Laptop'), 'Laptop')
+  assert.equal(await client.remove(key), key.id)
+  await client.cancel()
+})

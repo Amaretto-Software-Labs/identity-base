@@ -1,3 +1,4 @@
+import { IdentityPasskeyService } from './services/IdentityPasskeyService'
 import type { Provider } from '@angular/core'
 import { IdentityAuthManager } from '@identity-base/client-core'
 import type { IdentityAngularClientConfig } from './public-types'
@@ -25,5 +26,6 @@ export function provideIdentityClient(config: IdentityAngularClientConfig): Prov
     { provide: IDENTITY_AUTH_MANAGER, useFactory: createAuthManager, deps: [IDENTITY_CLIENT_CONFIG] },
     IdentityAuthService,
     IdentityAdminService,
+    IdentityPasskeyService,
   ]
 }

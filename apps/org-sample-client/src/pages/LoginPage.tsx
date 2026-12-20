@@ -1,22 +1,23 @@
+import { PasskeyButton } from '../../../shared/passkeys/PasskeyButton'
+import { text as passkeyText } from '../../../shared/passkeys/messages'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useLogin, useAuthorization } from '@identity-base/react-client'
+import { useLogin, usePasskeyLogin, type LoginResponse, type PasskeyLoginResponse, useAuthorization } from '@identity-base/react-client'
 import MfaChallengeForm from './MfaChallengeForm'
 
 export default function LoginPage() {
   const [methods, setMethods] = useState<string[] | null>(null)
   const authorization = useAuthorization()
-  const { login, isLoading, error } = useLogin({
-    onSuccess: async (response) => {
-      if (response.requiresTwoFactor) {
-        setPassword('')
-        setMethods(response.methods?.length ? response.methods : ['authenticator', 'recovery'])
-      } else {
-        await authorization.startAuthorization()
-      }
-    },
-  })
-
+  const onSuccess = async (response: LoginResponse | PasskeyLoginResponse) => {
+    if (response.requiresTwoFactor) {
+      setPassword('')
+      setMethods(response.methods?.length ? response.methods : ['authenticator', 'recovery'])
+    } else {
+      await authorization.startAuthorization()
+    }
+  }
+  const passkey = usePasskeyLogin()
+  const { login, isLoading, error } = useLogin({ onSuccess })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
@@ -32,7 +33,7 @@ export default function LoginPage() {
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold text-slate-900">Sign in</h1>
         <p className="text-sm text-slate-600">
-          Use the credentials created during registration. After sign-in the dashboard will display your active organization.
+          {passkey.enabled ? passkeyText.signInHelp : passkeyText.passwordHelp}
         </p>
       </header>
 
@@ -49,7 +50,7 @@ export default function LoginPage() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-            disabled={isLoading || authorization.isLoading}
+            disabled={passkey.isLoading || isLoading || authorization.isLoading}
           />
         </div>
 
@@ -65,7 +66,7 @@ export default function LoginPage() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-            disabled={isLoading || authorization.isLoading}
+            disabled={passkey.isLoading || isLoading || authorization.isLoading}
           />
         </div>
 
@@ -73,12 +74,14 @@ export default function LoginPage() {
 
         <button
           type="submit"
-          disabled={isLoading || authorization.isLoading}
+          disabled={passkey.isLoading || isLoading || authorization.isLoading}
           className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-70"
         >
           {isLoading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+
+      <PasskeyButton passkey={passkey} disabled={isLoading || authorization.isLoading} onSuccess={onSuccess} />
     </div>
   )
 }

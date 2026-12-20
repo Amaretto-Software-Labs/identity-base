@@ -1,3 +1,4 @@
+import { PasskeyPanel } from '../../../shared/passkeys/PasskeyPanel'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useOrganizations, useOrganizationSwitcher } from '@identity-base/react-organizations'
@@ -173,6 +174,8 @@ export default function DashboardPage() {
           </span>
         </p>
       </header>
+
+      <PasskeyPanel />
 
       {membershipError ? (
         <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">

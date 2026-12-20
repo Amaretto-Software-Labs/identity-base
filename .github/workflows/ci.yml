@@ -374,6 +374,24 @@ jobs:
         working-directory: packages/identity-angular-organizations
         run: npm run coverage
 
+      - name: Build sample clients
+        run: |
+          for client in apps/sample-client apps/org-sample-client; do
+            npm ci --prefix "$client"
+            npm run build --prefix "$client"
+          done
+
+      - name: Install Chromium for passkey tests
+        working-directory: apps/passkey-tests
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+
+      - name: Exercise both HTTPS samples with a virtual authenticator
+        env:
+          IDENTITY_TEST_PostgreSql: "Host=127.0.0.1;Port=${{ job.services.postgres.ports['5432'] }};Username=postgres;Password=Postgres!${{ github.run_id }}"
+        run: bash apps/passkey-tests/run-ci.sh
+
       - name: Upload React package artifacts
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4

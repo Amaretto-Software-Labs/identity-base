@@ -5,6 +5,11 @@
     "module": "ESNext",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
+    "paths": {
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "@identity-base/react-client": ["./node_modules/@identity-base/react-client/dist/index.d.ts"]
+    },
     "skipLibCheck": true,
     "jsx": "react-jsx",
 

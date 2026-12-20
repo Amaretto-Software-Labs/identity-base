@@ -7,3 +7,6 @@ export { IdentityAuthService } from './services/IdentityAuthService'
 export { IdentityAdminService } from './services/IdentityAdminService'
 export { IdentityAuthInterceptor } from './http/IdentityAuthInterceptor'
 export { IdentityRequireAuthGuard } from './guards/IdentityRequireAuthGuard'
+
+export { IdentityPasskeyService } from './services/IdentityPasskeyService'
+export type { PasskeyConfiguration, PasskeyLoginResponse, PasskeySummary } from '@identity-base/client-core'

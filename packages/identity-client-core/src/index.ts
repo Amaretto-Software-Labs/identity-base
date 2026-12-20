@@ -10,3 +10,6 @@ export { IdentityError, createError } from './utils/errors'
 export { enableDebugLogging, debugLog } from './utils/logger'
 
 export { matchesUrlScope } from './utils/urlScope'
+
+export { PasskeyClient } from './core/PasskeyClient'
+export { isPasskeySupported } from './utils/passkeys'

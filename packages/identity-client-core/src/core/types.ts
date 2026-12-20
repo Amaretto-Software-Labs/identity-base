@@ -338,3 +338,19 @@ export interface AuthState {
   error: ApiError | null
 }
 
+
+export interface PasskeyConfiguration {
+  enabled: boolean
+  maxPasskeysPerUser: number
+}
+
+export type PasskeyLoginResponse =
+  | { requiresTwoFactor: true; methods: string[] }
+  | { requiresTwoFactor?: false; authenticationMethod: 'passkey'; clientId: string }
+
+export interface PasskeySummary {
+  id: string
+  name: string | null
+  createdAt: string
+  concurrencyStamp: string
+}

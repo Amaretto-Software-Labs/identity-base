@@ -1,0 +1,7 @@
+{
+  "name": "identity-passkey-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node passkeys.mjs" },
+  "devDependencies": { "playwright": "1.65.1" }
+}

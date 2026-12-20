@@ -226,3 +226,55 @@ test('useLogin/useProfile/usePermissions exercise common client flows', async ()
     globalThis.sessionStorage = previousSessionStorage
   }
 })
+
+test('passkey hooks discover the host, show cancellation and return MFA without signing in', async t => {
+  const { usePasskeys, usePasskeyLogin, useIdentityContext } = await import('../dist/index.mjs')
+  let cancelled = true
+  const get = async () => cancelled ? null : { type: 'public-key', toJSON: () => ({ id: 'key' }) }
+  const fixture = {
+    window: { isSecureContext: true, PublicKeyCredential: {} },
+    navigator: { credentials: { create: async () => null, get } },
+    fetch: async input => {
+      switch (new URL(input).pathname) {
+        case '/users/me': return createJsonResponse({}, 401)
+        case '/auth/passkeys/configuration': return createJsonResponse({ enabled: true, maxPasskeysPerUser: 3 })
+        case '/auth/passkeys/authentication/options': return createJsonResponse({ challenge: 'AQI' })
+        case '/auth/passkeys/authentication': return createJsonResponse({ requiresTwoFactor: true, methods: ['recovery'] })
+        case '/users/me/passkeys': return createJsonResponse([{ id: 'one' }])
+        default: throw new Error('unexpected route')
+      }
+    },
+  }
+  for (const [name, value] of Object.entries(fixture)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original)
+      else delete globalThis[name]
+    })
+  }
+  let view
+  function Probe() {
+    view = { manage: usePasskeys(), signIn: usePasskeyLogin(), account: useIdentityContext() }
+    return null
+  }
+  const config = {
+    apiBase: 'https://id.example', clientId: 'test', redirectUri: 'https://app.example/callback', tokenStorage: 'memory',
+  }
+  let renderer
+  await act(async () => { renderer = TestRenderer.create(React.createElement(IdentityProvider, { config }, React.createElement(Probe))) })
+  try {
+    assert.equal(view.signIn.enabled, true)
+    assert.equal(view.manage.maxPasskeysPerUser, 3)
+    assert.deepEqual(await view.manage.client.list(), [{ id: 'one' }])
+    await act(async () => { await assert.rejects(view.signIn.login(), { name: 'NotAllowedError' }) })
+    assert.equal(view.signIn.error.name, 'NotAllowedError')
+    cancelled = false
+    await act(async () => { assert.equal((await view.signIn.login()).requiresTwoFactor, true) })
+    assert.equal(view.signIn.isLoading, false)
+    assert.equal(view.signIn.error, null)
+    assert.equal(view.account.isAuthenticated, false)
+  } finally {
+    act(() => renderer.unmount())
+  }
+})

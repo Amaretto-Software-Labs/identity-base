@@ -1,26 +1,23 @@
+import { PasskeyButton } from '../../../shared/passkeys/PasskeyButton'
+import { text as passkeyText } from '../../../shared/passkeys/messages'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { useLogin, useIdentityContext } from '@identity-base/react-client'
+import { useLogin, usePasskeyLogin, type LoginResponse, type PasskeyLoginResponse, useIdentityContext } from '@identity-base/react-client'
 import { CONFIG } from '../config'
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const { authManager } = useIdentityContext()
-  const { login, isLoading, error } = useLogin({
-    onSuccess: (response) => {
-      if (response.requiresTwoFactor) {
-        navigate('/mfa', {
-          state: {
-            methods: response.methods ?? [],
-          },
-          replace: true,
-        })
-      } else {
-        navigate('/', { replace: true })
-      }
+  const onSuccess = (response: LoginResponse | PasskeyLoginResponse) => {
+    if (response.requiresTwoFactor) {
+      navigate('/mfa', { state: { methods: response.methods ?? [] }, replace: true })
+    } else {
+      navigate('/', { replace: true })
     }
-  })
+  }
+  const passkey = usePasskeyLogin()
+  const { login, isLoading, error } = useLogin({ onSuccess })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
@@ -49,6 +46,7 @@ export default function LoginPage() {
           {providers.map((provider) => (
             <button
               key={provider}
+              disabled={isLoading || passkey.isLoading}
               type="button"
               onClick={() => {
                 const url = authManager.buildExternalStartUrl(provider, 'login', window.location.origin)
@@ -69,8 +67,7 @@ export default function LoginPage() {
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold text-slate-900">Sign in</h1>
         <p className="text-sm text-slate-600">
-          Submit your credentials to establish authentication. If your account requires MFA you'll be redirected to the
-          verification step.
+          {passkey.enabled ? passkeyText.signInHelp : passkeyText.passwordHelp}
         </p>
       </header>
 
@@ -86,7 +83,7 @@ export default function LoginPage() {
             autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            disabled={isLoading}
+            disabled={passkey.isLoading || isLoading}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
           />
         </div>
@@ -102,7 +99,7 @@ export default function LoginPage() {
             autoComplete="current-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            disabled={isLoading}
+            disabled={passkey.isLoading || isLoading}
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
           />
         </div>
@@ -111,12 +108,14 @@ export default function LoginPage() {
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={passkey.isLoading || isLoading}
           className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-70"
         >
           {isLoading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+
+      <PasskeyButton passkey={passkey} disabled={isLoading} onSuccess={onSuccess} />
 
       {renderExternalSection()}
 
