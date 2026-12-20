@@ -1,7 +1,7 @@
 # Identity.Base
 
 ## Overview
-`Identity.Base` turns an ASP.NET Core 9 web application into a fully-fledged identity authority. It wires ASP.NET Identity, EF Core, and OpenIddict together, exposes Minimal APIs for account lifecycle (registration, login, logout, MFA, profile management), and offers a fluent builder (`IdentityBaseBuilder`) for composing optional integrations such as external providers or custom email senders. All other Identity Base packages rely on this foundation.
+`Identity.Base` turns an ASP.NET Core 10 web application into a fully-fledged identity authority. It wires ASP.NET Identity, EF Core, and OpenIddict together, exposes Minimal APIs for account lifecycle (registration, login, logout, MFA, profile management), and offers a fluent builder (`IdentityBaseBuilder`) for composing optional integrations such as external providers or custom email senders. All other Identity Base packages rely on this foundation.
 
 Key capabilities:
 - **OpenIddict hosting** – authorization-code PKCE, refresh tokens, and configurable signing/encryption keys.
@@ -85,6 +85,7 @@ Options are bound automatically from `IConfiguration`. The sections below are th
 | `IdentitySeed` (`IdentitySeedOptions`) | `Enabled`, `Email`, `Password`, `Roles` | Disabled | When enabled, creates/updates a bootstrap admin user during startup and assigns the listed roles. |
 | `Registration` (`RegistrationOptions`) | `ConfirmationUrlTemplate`, `PasswordResetUrlTemplate`, `ProfileFields` | Empty | Controls email templates and which metadata fields are collected and validated during registration. |
 | `Authentication:External` (`ExternalAuthenticationOptions`) | `AutoLinkByEmailOnLogin`, `RequireVerifiedEmailForAutoLinkByEmail`, `PersistedClaimTypes` | Auto-link enabled; verified email required; no persisted claims | Controls external account association. Configured provider claim types are synchronized to the local user claim store after successful login/link, including removal of stale values. |
+| `Passkeys` (`PasskeyOptions`) | `Enabled`, `ServerDomain`, `AllowedOrigins`, `MaxPasskeysPerUser`, `AuthenticatorTimeoutSeconds` | [Disabled by default](../../guides/upgrade-0.11.md). The schema always includes passkey storage. |
 | `Mfa` (`MfaOptions`) | `Issuer`, `Email.Enabled`, `Sms.Enabled`, `Sms.AccountSid`, `Sms.AuthToken`, `Sms.FromPhoneNumber` | Email enabled, SMS disabled | SMS validation requires Twilio credentials. Tokens are issued with the configured `Issuer`. |
 | `OpenIddict` (`OpenIddictOptions`) | `Applications`, `Scopes`, token lifetimes | SPA (`spa-client`) and confidential (`test-client`) seeded | Configure additional client ids/redirect URIs or adjust lifetimes. |
 | `OpenIddict:ServerKeys` (`OpenIddictServerKeyOptions`) | Signing/encryption key descriptors | Runtime-generated | Override to use persisted keys or external key stores. |
@@ -122,6 +123,7 @@ identity.AfterIdentitySeed(async (sp, ct) =>
 | Area | Routes | Behaviour |
 | --- | --- | --- |
 | Authentication | `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/profile-schema` | `/auth/register` → `202 Accepted` with `{ correlationId }` once the confirmation email is queued. `/auth/login` → `200 OK` with `{ message, clientId }`, or `{ requiresTwoFactor: true, methods: [...] }` when MFA is required. `/auth/logout` clears the Identity cookie. `/auth/profile-schema` returns the configured registration fields. |
+| Passkeys | `/auth/passkeys/*`, `/users/me/passkeys` | [Discovery, sign-in and management](../../reference/http-api.md#passkeys). |
 | MFA | `/auth/mfa/enroll`, `/auth/mfa/verify`, `/auth/mfa/challenge`, `/auth/mfa/disable`, `/auth/mfa/recovery-codes` | Enrollment returns the shared key + otpauth URI. Verify accepts authenticator/email/SMS/recovery codes, subject to `MfaOptions`. Challenge dispatches an email/SMS challenge when that channel is enabled. Recovery codes returns a fresh array of codes. |
 | Email workflows | `/auth/confirm-email`, `/auth/resend-confirmation`, `/auth/forgot-password`, `/auth/reset-password` | Tokens (`token`, `userId`) are Base64URL encoded. Resend confirmation is idempotent and returns `202 Accepted` even for unknown email addresses. Forgot password returns `202 Accepted`; reset returns `200 OK` on success. |
 | External providers | `POST /auth/external/link-session`, `/auth/external/{provider}/start`, `/auth/external/{provider}/callback`, `DELETE /auth/external/{provider}` | Provider-agnostic. SPAs call the bearer-authenticated link-session endpoint before navigating to a provider in link mode so the Identity application session is bound to the same user. Hosts register OAuth/OIDC scheme(s) and map route keys via `AddExternalAuthProvider(...)`. `IExternalReturnUrlValidator` guards against open redirects; override for custom whitelists. |
@@ -148,7 +150,7 @@ identity.AfterIdentitySeed(async (sp, ct) =>
 - **Notification augmentors** – customize email/SMS payloads before they hit the transport by registering `INotificationContextAugmentor<TContext>` implementations (confirmation, password reset, MFA challenge).
 
 ## Dependencies & Compatibility
-- Requires .NET 9 / ASP.NET Core 9 and EF Core 9.
+- Requires .NET 10 / ASP.NET Core 10 and EF Core 10.
 - Forms the basis for all other packages: RBAC (`Identity.Base.Roles`), organizations, admin, MailJet, ASP.NET helpers, React clients.
 - Compatible with PostgreSQL, SQL Server, and in-memory providers via standard EF Core configuration.
 

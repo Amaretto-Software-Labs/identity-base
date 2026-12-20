@@ -17,6 +17,7 @@ The project is open source under the MIT License.
 ## Features at a Glance
 - **Identity & OpenIddict orchestration** – authorization-code PKCE flow, refresh tokens, configured scopes, client seeding.
 - **Multi-factor authentication** – authenticator apps, SMS, email challenges, and recovery code support.
+- **Passkeys** let existing users sign in with a verified device while keeping the account’s MFA and recovery options. Hosts [opt in after upgrading the schema](docs/guides/upgrade-0.11.md).
 - **External providers** – provider-agnostic endpoints with host-registered OAuth/OIDC schemes.
 - **Roles, organizations, and administration** – global RBAC, organization-scoped memberships and roles, and permission-protected admin APIs.
 - **Managed service principals** – immutable machine identities, independently revocable credentials, role-derived permissions, short-lived `client_credentials` tokens, and stored token-entry revocation.
@@ -64,6 +65,7 @@ Key documents:
 - [Database Design Guidelines](docs/reference/Database_Design_Guidelines.md)
 - [HTTP API Reference (Scopes + OpenAPI)](docs/reference/http-api.md)
 - [Identity.Base Public API](docs/reference/identity-base-public-api.md)
+- [Upgrade to .NET 10 and enable passkeys](docs/guides/upgrade-0.11.md)
 - [Release Checklist](docs/release/release-checklist.md)
 - [React Integration Guide](docs/guides/react-integration-guide.md)
 - [Service Principals Guide](docs/packages/identity-base-service-principals/index.md)
@@ -102,7 +104,7 @@ dotnet add package Identity.Base.Email.MailJet --version <latest>
 dotnet add package Identity.Base.Email.SendGrid --version <latest>
 ```
 
-Manual package builds are available through the GitHub Actions **CI** workflow (see [Release Checklist](docs/release/release-checklist.md)).
+Use the [local packaging rehearsal](docs/guides/release-process.md) to inspect a release before creating a tag.
 
 ---
 
@@ -235,12 +237,8 @@ Full option reference lives in [docs/guides/getting-started.md](docs/guides/gett
 ---
 
 ## Release & Distribution
-1. Update the changelog’s “Unreleased” section.
-2. Trigger the GitHub Actions workflow with the desired `package-version` (and optional `publish-to-nuget` flag). Artifacts named `nuget-packages-<version>` are produced.
-3. Smoke test the packages locally before pushing to NuGet.
-4. Tag the release and publish notes referencing the changelog.
 
-Process details: [Release Checklist](docs/release/release-checklist.md). The Identity Host and sample APIs own their migrations and attempt to apply them at startup; ensure deployments allow those host-defined migrations to run (or execute them via your existing release automation) before Identity Base seeders kick in.
+Pull requests build and install the eight NuGet packages and five npm tarballs in temporary consumers. A push to main uploads versioned artifacts. The [manual release workflow](docs/guides/release-process.md) creates a GitHub release even with both registry switches off. Follow the [release checklist](docs/release/release-checklist.md) after sign-off.
 
 ---
 

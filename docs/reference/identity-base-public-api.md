@@ -15,11 +15,12 @@ These remain `public` so consumers can author custom `IConfigureOptions<>` imple
 - `MfaOptions` / `EmailChallengeOptions` / `SmsChallengeOptions`
 - `OpenIddictOptions`, `OpenIddictApplicationOptions`, `OpenIddictScopeOptions`
 - `OpenIddictServerKeyOptions` plus nested descriptors
+- `PasskeyOptions` binds the opt-in flag, relying party ID, origins, credential limit and prompt timeout.
 - `CorsSettings`
 - `IdentitySeedOptions`
 
 ## Identity & Data Models
-- `ApplicationUser`, `ApplicationRole`
+- `ApplicationUser`, `ApplicationRole`, `ApplicationUserPasskey`
 - `AppDbContext`
 - `UserProfileMetadata`
 - Types supplied by `Identity.Base.Roles`:
@@ -28,6 +29,8 @@ These remain `public` so consumers can author custom `IConfigureOptions<>` imple
   - See `rbac-design.md` for schema details
 
 ## Extension Interfaces
+
+- `IPasskeyChallengeStore` provides expiring, single-use challenge storage. See [multi-replica configuration](../guides/upgrade-0.11.md).
 Consumers can replace default services by implementing the following interfaces:
 - `ITemplatedEmailSender`
 - `IMfaChallengeSender`

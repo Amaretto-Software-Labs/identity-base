@@ -1,5 +1,7 @@
 # Package Documentation Hub
 
+For the .NET 10 runtime requirement, migration steps and opt-in passkeys, see [Upgrading to 0.11](../guides/upgrade-0.11.md).
+
 This directory contains canonical documentation for every Identity Base package published to NuGet or npm. Each package page follows a shared structure covering:
 
 - Overview and core concepts

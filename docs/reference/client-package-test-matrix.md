@@ -69,3 +69,7 @@ These are CI thresholds for `npm run coverage` (coverage is measured from built 
   - membership/organization error states versus valid empty results
 - `useOrganizationMembers`:
   - page caching/deduplication, query invalidation, page bounds, mutation updates, and error propagation
+
+## Passkey coverage
+
+The core suite checks discovery, cancellation, native and fallback JSON conversion, MFA, cookie-only requests, concurrency stamps and logout during a pending assertion. React and Angular tests verify the wrappers share the existing account state and leave MFA pending. CI separately runs `apps/passkey-tests/passkeys.mjs` against both HTTPS samples with a virtual authenticator. A physical platform authenticator remains a pre-release check.

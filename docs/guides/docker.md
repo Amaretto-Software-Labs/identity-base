@@ -22,7 +22,7 @@ Required settings:
 
 ## 2. Build the Container Image
 
-The multi-stage Dockerfile publishes the API from a .NET 9 SDK image and runs it as a non-root user inside the ASP.NET runtime image.
+The multi-stage Dockerfile publishes the API from a .NET 10 SDK image and runs it as a non-root user inside the ASP.NET runtime image.
 
 ```bash
 docker build -t identity-base:latest .

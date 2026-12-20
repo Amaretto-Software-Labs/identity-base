@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (0.11.0)
+
+- **Breaking runtime change.** All eight NuGet packages now require .NET 10. Align EF Core references with 10.0.16. The reference host, Docker image, EF tools and Aspire samples use the new runtime.
+- **Schema change.** Include the additive user passkey migration even when passkey sign-in is off. Hosts that own their migrations must scaffold and review the change. See the [0.11 upgrade guide](docs/guides/upgrade-0.11.md).
+- Existing accounts can enroll, sign in, rename and remove passkeys. The host checks user verification, lockout, confirmation and the existing MFA policy. Keep a working password or linked provider. The feature defaults to off.
+- Administrators with `users.reset-passkeys` can revoke all keys on a user. Revocation rotates the security stamp and preserves the audit result across transaction retries.
+- The five npm packages move to 0.11.0. Client-core, React and Angular expose passkey operations. Both HTTPS samples exercise the flow with a virtual authenticator in CI.
+- Release verification installs and imports the actual archives before the manual workflow creates a tag or publishes packages.
+
 ## 0.10.0 (2026-12-01)
 
 ### Authorization and compatibility
