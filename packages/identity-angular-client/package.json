@@ -1,6 +1,6 @@
 {
   "name": "@identity-base/angular-client",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Angular authentication client for Identity.Base (built on @identity-base/client-core).",
   "main": "dist/fesm2022/identity-base-angular-client.mjs",
   "module": "dist/fesm2022/identity-base-angular-client.mjs",

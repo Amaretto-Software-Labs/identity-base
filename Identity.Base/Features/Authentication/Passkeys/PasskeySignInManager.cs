@@ -44,6 +44,7 @@ internal sealed class PasskeySignInManager(
             PasskeySession.SetPendingUser(Context, validated);
         }
 
+        using var verification = PasskeyVerification.WithPasskey(Context);
         return await SignInOrTwoFactorAsync(validated, isPersistent: false, loginProvider: "passkey", bypassTwoFactor: false);
     }
 }

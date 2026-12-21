@@ -1,3 +1,4 @@
+using Identity.Base.Features.Authentication.Passkeys;
 using Identity.Base.Features.Security;
 using System;
 using System.Collections.Generic;
@@ -68,6 +69,7 @@ public static class LoginEndpoint
             return Results.Problem("Invalid credentials.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        using var verification = PasskeyVerification.PasswordOrProvider(httpContext);
         var signInResult = await signInManager.PasswordSignInAsync(
             user.UserName ?? request.Email,
             request.Password,

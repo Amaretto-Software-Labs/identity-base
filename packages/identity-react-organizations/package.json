@@ -1,6 +1,6 @@
 {
   "name": "@identity-base/react-organizations",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "React helpers for working with Identity.Base organization features.",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -21,7 +21,7 @@
     "coverage": "npm --prefix ../identity-react-client run build && npm run build && c8 --check-coverage --lines 30 --functions 20 --branches 40 --reporter=text --reporter=lcov node --test --loader ./test/loader.mjs test/*.test.mjs"
   },
   "peerDependencies": {
-    "@identity-base/react-client": "0.11.0",
+    "@identity-base/react-client": "0.11.1",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   },

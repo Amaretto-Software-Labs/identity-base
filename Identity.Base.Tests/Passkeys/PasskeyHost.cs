@@ -120,3 +120,9 @@ internal sealed class TestAuthenticator : IPasskeyHandler<ApplicationUser>
         return Task.FromResult(PasskeyAssertionResult.Success(_credential, Account));
     }
 }
+
+internal sealed class SessionClock : TimeProvider
+{
+    public TimeSpan Offset { get; set; }
+    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.Add(Offset);
+}

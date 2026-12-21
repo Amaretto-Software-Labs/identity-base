@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Base.Features.Authentication.Passkeys;
 using Identity.Base.Identity;
 using Identity.Base.Lifecycle;
 using Identity.Base.Logging;
@@ -296,9 +297,15 @@ internal sealed class ExternalAuthenticationService
         return CreateLinkResponse(returnUrl, "linked", null);
     }
 
+    private async Task<Microsoft.AspNetCore.Identity.SignInResult> SignInWithProviderAsync(HttpContext context, ExternalLoginInfo info)
+    {
+        using var verification = PasskeyVerification.PasswordOrProvider(context);
+        return await _signInManager.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: false, bypassTwoFactor: false);
+    }
+
     private async Task<IResult> HandleSignInAsync(HttpContext httpContext, ExternalLoginInfo info, string? returnUrl, CancellationToken cancellationToken)
     {
-        var signInResult = await _signInManager.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: false, bypassTwoFactor: false);
+        var signInResult = await SignInWithProviderAsync(httpContext, info);
         if (signInResult.Succeeded)
         {
             await httpContext.SignOutAsync(IdentityConstants.ExternalScheme);
@@ -307,6 +314,7 @@ internal sealed class ExternalAuthenticationService
             if (existing is not null)
             {
                 await SyncConfiguredExternalClaimsAsync(existing, info.Principal, cancellationToken);
+                using var verification = PasskeyVerification.PasswordOrProvider(httpContext);
                 await _signInManager.SignInWithClaimsAsync(
                     existing,
                     isPersistent: false,
@@ -456,7 +464,7 @@ internal sealed class ExternalAuthenticationService
             await _lifecycleDispatcher.NotifyUserRegisteredAsync(registrationContext, cancellationToken);
         }
 
-        signInResult = await _signInManager.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: false, bypassTwoFactor: false);
+        signInResult = await SignInWithProviderAsync(httpContext, info);
         if (!signInResult.Succeeded)
         {
             return await HandleSignInFailureAsync(httpContext, returnUrl, signInResult);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1 (2026-12-21)
+
+- **Security fix for passkey enrollment.** Upgrade all Identity.Base hosts running 0.11.0. Adding a passkey now requires a recent password or linked-provider sign-in, including any required MFA. A passkey sign-in still allows renaming or removing existing keys.
+- The ten-minute window starts when sign-in finishes. Creating or refreshing a session cannot start a new window. Users signed in on 0.11.0 can keep using their accounts and must sign in again before changing passkeys.
+- The eight NuGet packages and five npm packages move to 0.11.1. The patch uses the 0.11.0 database schema. See the [upgrade guide](docs/guides/upgrade-0.11.md).
+
 ## 0.11.0 (2026-12-20)
 
 - **Breaking runtime change.** All eight NuGet packages now require .NET 10. Align EF Core references with 10.0.16. The reference host, Docker image, EF tools and Aspire samples use the new runtime.

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 using Identity.Base.Features.Security;
 using Identity.Base.Identity;
@@ -39,7 +38,7 @@ internal static class PasskeyAccountEndpoints
         IOptions<PasskeyOptions> options, CancellationToken token)
     {
         var user = PasskeySession.GetUser(context);
-        if (context.User.HasClaim(ClaimTypes.AuthenticationMethod, "passkey") || !await management.HasFallbackAsync(user))
+        if (!await management.HasFallbackAsync(user))
             return PasskeyErrors.Reauthenticate();
         if ((await repository.ForUserAsync(user.Id, token)).Count >= options.Value.MaxPasskeysPerUser)
             return PasskeyErrors.Conflict();
@@ -59,7 +58,6 @@ internal static class PasskeyAccountEndpoints
         PasskeyManagement management, IAuditLogger audit, CancellationToken token)
     {
         var user = PasskeySession.GetUser(context);
-        if (context.User.HasClaim(ClaimTypes.AuthenticationMethod, "passkey")) return PasskeyErrors.Reauthenticate();
         if (!ValidName(request.Name) || request.Credential.ValueKind != JsonValueKind.Object) return PasskeyErrors.Invalid();
         var state = await challenges.TakeAsync(context, $"add:{user.Id}");
         if (state is null) return PasskeyErrors.Invalid();

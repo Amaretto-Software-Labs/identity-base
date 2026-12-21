@@ -5,7 +5,7 @@ Identity.Base ships eight NuGet libraries and five npm packages together. Pull r
 ## Version selection
 
 - Pull requests rehearse the version in `packages/identity-client-core/package.json`. Keep all five source package versions, lockfiles and the React organizations peer version aligned. Preserve local `file:` links for workspace builds.
-- Main builds use the SemVer reported by Nerdbank.GitVersioning from `version.json`. A manual release accepts an explicit `package-version`. Use `0.11.0` for the first approved 0.11 release.
+- Main builds use the SemVer reported by Nerdbank.GitVersioning from `version.json`. A manual release accepts an explicit `package-version`. Set it to the approved version from the changelog.
 - `eng/pack-release.sh` supplies `IdentityBaseReleasePackageVersion` to MSBuild. The target in `Directory.Build.targets` aligns project references after version calculation. The npm packer replaces internal dependencies and peers in temporary copies, keeping workspace links intact.
 
 ## Rehearse locally
@@ -17,7 +17,7 @@ dotnet build Identity.sln -c Release
 for package in client-core react-client react-organizations angular-client angular-organizations; do
   (cd "packages/identity-$package" && npm ci && npm run build)
 done
-bash eng/pack-release.sh 0.11.0
+bash eng/pack-release.sh 0.11.1
 ```
 
 The verifier checks NuGet IDs, target frameworks, dependency versions and the restored package hashes. It builds a temporary .NET consumer. It also checks npm entry points and internal version ranges, installs all five tarballs together, compiles a TypeScript consumer and loads the exports in Node. The archives remain under `artifacts/`.

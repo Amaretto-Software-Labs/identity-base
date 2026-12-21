@@ -1,3 +1,4 @@
+using Identity.Base.Features.Authentication.Passkeys;
 using Identity.Base.Features.Security;
 using System;
 using System.Collections.Generic;
@@ -197,6 +198,7 @@ public static class MfaEndpoints
             return Results.Unauthorized();
         }
 
+        using var verification = await PasskeyVerification.ContinueMfaAsync(context);
         SignInResult signInResult = method switch
         {
             "recovery" => await signInManager.TwoFactorRecoveryCodeSignInAsync(request.Code),
