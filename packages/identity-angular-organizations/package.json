@@ -1,6 +1,6 @@
 {
   "name": "@identity-base/angular-organizations",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Angular organizations client for Identity.Base (built on @identity-base/angular-client).",
   "main": "dist/fesm2022/identity-base-angular-organizations.mjs",
   "module": "dist/fesm2022/identity-base-angular-organizations.mjs",

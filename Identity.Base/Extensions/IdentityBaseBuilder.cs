@@ -365,7 +365,7 @@ public sealed class IdentityBaseBuilder
 
             options.Events = new CookieAuthenticationEvents
             {
-                OnSigningIn = PasskeySession.RecordSignInAsync,
+                OnSigningIn = PasskeyVerification.RecordSignInAsync,
                 OnValidatePrincipal = SecurityStampValidator.ValidatePrincipalAsync,
                 OnRedirectToLogin = context =>
                 {

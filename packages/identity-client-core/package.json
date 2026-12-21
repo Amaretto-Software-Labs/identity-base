@@ -1,6 +1,6 @@
 {
   "name": "@identity-base/client-core",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Framework-agnostic client core for Identity.Base",
   "main": "dist/index.js",
   "module": "dist/index.mjs",

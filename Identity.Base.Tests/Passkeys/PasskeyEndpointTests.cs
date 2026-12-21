@@ -112,6 +112,12 @@ public class PasskeyEndpointTests(IdentityApiFactory factory) : IClassFixture<Id
         var expected = revoked ? HttpStatusCode.Unauthorized : HttpStatusCode.OK;
         verified.StatusCode.ShouldBe(expected, await verified.Content.ReadAsStringAsync());
         (await client.GetAsync(Keys)).StatusCode.ShouldBe(expected);
+        if (revoked) return;
+
+        (await client.PostAsync(Keys + "/creation/options", null)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var key = (await client.GetFromJsonAsync<PasskeySummary[]>(Keys))!.Single();
+        using var rename = await client.PutAsJsonAsync($"{Keys}/{key.Id}", new { name = "Office", key.ConcurrencyStamp });
+        rename.StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
 
     [Theory]
@@ -191,12 +197,6 @@ public class PasskeyEndpointTests(IdentityApiFactory factory) : IClassFixture<Id
         await store.StoreAsync("current", "test", TimeSpan.FromMinutes(1), default);
         var reads = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => store.TakeAsync("current", default))));
         reads.Count(state => state == "test").ShouldBe(1);
-    }
-
-    private sealed class SessionClock : TimeProvider
-    {
-        public TimeSpan Offset { get; set; }
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.Add(Offset);
     }
 
     private static async Task<PasskeySummary> EnrollAsync(HttpClient client)

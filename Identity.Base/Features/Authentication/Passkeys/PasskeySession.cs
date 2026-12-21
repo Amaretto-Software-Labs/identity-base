@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using System.Globalization;
 using System.Security.Claims;
 using Identity.Base.Identity;
 using Identity.Base.Options;
@@ -12,16 +11,8 @@ namespace Identity.Base.Features.Authentication.Passkeys;
 
 internal static class PasskeySession
 {
-    private const string VerifiedAt = ".identity.verified";
     private const string PendingStamp = ".identity.passkey-stamp";
     private static readonly object CurrentUser = new();
-
-    public static Task RecordSignInAsync(CookieSigningInContext context)
-    {
-        context.Properties.Items.TryAdd(VerifiedAt,
-            context.Options.TimeProvider!.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
-        return Task.CompletedTask;
-    }
 
     public static Task RecordPendingStampAsync(CookieSigningInContext context)
     {
@@ -29,7 +20,7 @@ internal static class PasskeySession
         {
             context.Properties.Items[PendingStamp] = user.SecurityStamp;
         }
-        return Task.CompletedTask;
+        return PasskeyVerification.RecordSignInAsync(context);
     }
 
     public static async Task ValidatePendingStampAsync(CookieValidatePrincipalContext context)
@@ -60,19 +51,13 @@ internal static class PasskeySession
         if (user is null || !await signIn.CanSignInAsync(user) || await signIn.UserManager.IsLockedOutAsync(user))
             return Results.Unauthorized();
 
-        if (!HttpMethods.IsGet(context.Request.Method) && !IsRecent(ticket, context))
+        var method = context.Request.Method;
+        if (!HttpMethods.IsGet(method) && !PasskeyVerification.AllowsWrite(
+            ticket.Properties, method, context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()))
             return PasskeyErrors.Reauthenticate();
 
         context.Items[CurrentUser] = user;
         return await next(invocation);
-    }
-
-    private static bool IsRecent(AuthenticateResult ticket, HttpContext context)
-    {
-        var time = context.RequestServices.GetRequiredService<TimeProvider>();
-        return ticket.Properties!.Items.TryGetValue(VerifiedAt, out var value)
-            && long.TryParse(value, CultureInfo.InvariantCulture, out var verified)
-            && time.GetUtcNow().ToUnixTimeSeconds() - verified is >= 0 and <= 600;
     }
 
     public static async ValueTask<object?> RequireBrowserAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)

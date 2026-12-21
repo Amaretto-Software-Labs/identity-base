@@ -2,9 +2,15 @@
 
 Identity.Base 0.11 requires .NET 10. Existing users can add passkeys after signing in with a password or a linked provider. The host checks account eligibility and preserves the existing second factor, OAuth consent and authorization code flow. Passkey signup and replacement by email are outside this release.
 
+## Upgrading from 0.11.0
+
+Upgrade every Identity.Base host to 0.11.1 to fix a passkey enrollment vulnerability in 0.11.0. Updating the client packages alone leaves the server unchanged. The patch uses the existing 0.11.0 schema.
+
+Existing sessions still work for ordinary account access. Ask users to sign in again before changing passkeys. To add a key, use a password or linked provider and complete any required MFA. The ten-minute window starts when sign-in finishes. Refreshing a session keeps the original deadline.
+
 ## 1. Upgrade with passkeys off
 
-1. Retarget the host and libraries to `net10.0`. Use a .NET 10 SDK, ASP.NET Core 10 runtime and EF Core 10 tools. Update all Identity.Base references together to `0.11.0`. Align the five npm packages when updating clients.
+1. Retarget the host and libraries to `net10.0`. Use a .NET 10 SDK, ASP.NET Core 10 runtime and EF Core 10 tools. Update all Identity.Base references together to `0.11.1`. Align the five npm packages when updating clients.
 2. Check direct package pins throughout the project graph. The libraries reference EF Core 10.0.16 and OpenIddict 7.10.1. Older direct EF references can produce NU1605. The reference host uses Npgsql 10.0.4 or SQL Server 10.0.16. Rebuild any custom Identity store for the v3 schema.
 3. Leave `Passkeys:Enabled` false. Deploy the additive schema before any instance accepts passkeys. The feature flag controls the endpoints and UI. Runtime and design time must use the same schema with either value.
 4. Verify password and linked-provider sign-in, MFA, existing authorizations, logout and account access. Check the real callback URLs over HTTPS before enabling enrollment.
